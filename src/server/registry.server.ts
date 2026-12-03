@@ -1,7 +1,7 @@
 // Network registry: hospital applications (registrar), staff and departments (hospital administrator).
-import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, or } from "drizzle-orm";
 import { hashPassword } from "better-auth/crypto";
-import { db } from "~/db/index.server";
+import { db, type DB } from "~/db/index.server";
 import { accounts, departments, hospitalApplications, hospitals, staffAffiliations, users } from "~/db/schema";
 import { type Actor, requireRole } from "./actor.server";
 import { expectEvent, idHash } from "./chain.server";
@@ -13,17 +13,23 @@ const STAFF_ROLES = ["doctor", "nurse", "lab_technician"];
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
-export async function createUserWithPassword(input: {
-  id?: string;
-  name: string;
-  email: string;
-  passwordHash: string;
-  role: string;
-  licenseNo?: string | null;
-  wallet?: string | null;
-}) {
+/** The database itself, or a transaction open on it. */
+type Exec = Pick<DB, "select" | "insert" | "update">;
+
+export async function createUserWithPassword(
+  input: {
+    id?: string;
+    name: string;
+    email: string;
+    passwordHash: string;
+    role: string;
+    licenseNo?: string | null;
+    wallet?: string | null;
+  },
+  exec: Exec = db,
+) {
   const id = input.id ?? newId("usr");
-  await db.insert(users).values({
+  await exec.insert(users).values({
     id,
     name: input.name,
     email: input.email.toLowerCase(),
@@ -32,9 +38,22 @@ export async function createUserWithPassword(input: {
     medicalLicenseNo: input.licenseNo ?? null,
     publicKey: input.wallet ? lower(input.wallet) : null,
   });
-  await db.insert(accounts).values({ id: newId("acc"), accountId: id, providerId: "credential", userId: id, password: input.passwordHash });
+  await exec.insert(accounts).values({ id: newId("acc"), accountId: id, providerId: "credential", userId: id, password: input.passwordHash });
   return id;
 }
+
+/**
+ * Why an application's administrator account could not be created now, or null. The account is created only after
+ * the registrar has signed, so a clash found then could not be undone on the ledger: it is looked for beforehand.
+ */
+function adminClash(taken: Array<{ email: string; wallet: string | null }>, email: string, wallet: string): string | null {
+  if (taken.some((u) => u.email === email)) return "The administrator's email address already belongs to an account on PRMS.";
+  if (taken.some((u) => u.wallet === wallet)) return "The administrator's wallet is already bound to another account on PRMS.";
+  return null;
+}
+
+const accountsUsing = (exec: Exec, emails: string[], wallets: string[]) =>
+  exec.select({ email: users.email, wallet: users.publicKey }).from(users).where(or(inArray(users.email, emails), inArray(users.publicKey, wallets)));
 
 // ---------------------------------------------------------------- hospital application (public form)
 export type ApplicationInput = {
@@ -59,8 +78,16 @@ export async function submitApplication(input: ApplicationInput) {
   if (!isAddress(input.adminWallet)) throw badRequest("The administrator's wallet address is not a valid address.");
   if ((input.adminPassword ?? "").length < 8) throw badRequest("The administrator's password must have at least 8 characters.");
   const email = input.adminEmail.toLowerCase();
-  const [taken] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
-  if (taken) throw badRequest("That email address already has an account.");
+  const wallet = lower(input.adminWallet);
+  const clash = adminClash(await accountsUsing(db, [email], [wallet]), email, wallet);
+  if (clash) throw badRequest(`${clash} The administrator needs an email address and a wallet of their own.`);
+  const waiting = await db
+    .select({ email: hospitalApplications.adminEmail, wallet: hospitalApplications.adminWallet })
+    .from(hospitalApplications)
+    .where(eq(hospitalApplications.status, "AWAITING_REVIEW"));
+  if (waiting.some((a) => a.email === email || a.wallet === wallet)) {
+    throw badRequest("An application with that administrator's email address or wallet is already waiting for review.");
+  }
   const depts = [...new Set((input.departments ?? []).map((d) => d.trim()).filter(Boolean))];
   const id = newId("app");
   const reference = await nextCode("application", "HSP-APP-");
@@ -75,7 +102,7 @@ export async function submitApplication(input: ApplicationInput) {
     departments: depts,
     adminName: input.adminName.trim(),
     adminEmail: email,
-    adminWallet: lower(input.adminWallet),
+    adminWallet: wallet,
     adminPasswordHash: await hashPassword(input.adminPassword),
   });
   return { id, reference, name, adminName: input.adminName.trim() };
@@ -89,6 +116,12 @@ export async function registryOverview(actor: Actor) {
     db.select().from(hospitalApplications).orderBy(desc(hospitalApplications.submittedAt)),
   ]);
   const boundWallets = new Map(hs.filter((h) => h.adminWallet).map((h) => [h.adminWallet as string, h.code]));
+  const waiting = apps.filter((a) => a.status === "AWAITING_REVIEW");
+  // Only whether an email or wallet is taken is used here; no account is listed to the registrar.
+  const taken = waiting.length ? await accountsUsing(db, waiting.map((a) => a.adminEmail), waiting.map((a) => a.adminWallet)) : [];
+  // A wallet that already administers a hospital is reported by walletBoundTo instead: the ledger itself refuses it.
+  const conflictOf = (a: (typeof apps)[number]) =>
+    a.status === "AWAITING_REVIEW" && !boundWallets.has(a.adminWallet) ? adminClash(taken, a.adminEmail, a.adminWallet) : null;
   return {
     // Staff are deliberately absent: the registrar sees hospitals, never their people or any patient.
     hospitals: hs.map((h) => ({
@@ -101,6 +134,8 @@ export async function registryOverview(actor: Actor) {
       adminName: a.adminName, adminEmail: a.adminEmail, adminWallet: a.adminWallet,
       status: a.status, decisionNote: a.decisionNote, submittedAt: iso(a.submittedAt), decidedAt: iso(a.decidedAt),
       walletBoundTo: boundWallets.get(a.adminWallet) ?? null,
+      // why approving now would fail after the registrar had signed (an email or wallet taken since the application)
+      conflict: conflictOf(a),
       // what the registrar must send to the contract to approve this application
       plannedHospitalId: plannedHospitalId(a.id), plannedIdHash: idHash(plannedHospitalId(a.id)),
     })),
@@ -121,17 +156,31 @@ export async function confirmHospitalApproval(actor: Actor, applicationId: strin
     throw badRequest("That transaction registered a different hospital or administrator wallet.");
   }
   const code = "HSP-" + app.reference.replace(/^HSP-APP-/, "");
-  const adminId = await createUserWithPassword({ name: app.adminName, email: app.adminEmail, passwordHash: app.adminPasswordHash, role: "hospital_admin", wallet: app.adminWallet });
-  await db.insert(hospitals).values({
-    id: hospitalId, code, name: app.name, city: app.city, state: app.state, level: app.level,
-    facilityRegistrationNo: app.facilityRegistrationNo, adminUserId: adminId, adminWallet: app.adminWallet, registeredTx: txHash,
+  // All or nothing: if any step fails, no half-created hospital or account is left behind.
+  return db.transaction(async (tx) => {
+    // Claimed first, so that a second confirmation of the same application cannot create a second hospital.
+    const claimed = await tx
+      .update(hospitalApplications)
+      .set({ status: "APPROVED", decidedAt: new Date() })
+      .where(and(eq(hospitalApplications.id, app.id), eq(hospitalApplications.status, "AWAITING_REVIEW")))
+      .returning({ id: hospitalApplications.id });
+    if (!claimed.length) throw badRequest("This application has already been decided.");
+    const clash = adminClash(await accountsUsing(tx, [app.adminEmail], [app.adminWallet]), app.adminEmail, app.adminWallet);
+    if (clash) {
+      throw badRequest(`${clash} The hospital is recorded on the ledger, but its administrator's account cannot be created. Reject the application and ask the hospital to apply again with an email address and wallet of the administrator's own.`);
+    }
+    const adminId = await createUserWithPassword({ name: app.adminName, email: app.adminEmail, passwordHash: app.adminPasswordHash, role: "hospital_admin", wallet: app.adminWallet }, tx);
+    await tx.insert(hospitals).values({
+      id: hospitalId, code, name: app.name, city: app.city, state: app.state, level: app.level,
+      facilityRegistrationNo: app.facilityRegistrationNo, adminUserId: adminId, adminWallet: app.adminWallet, registeredTx: txHash,
+    });
+    for (const d of app.departments) {
+      await tx.insert(departments).values({ id: newId("dep"), hospitalId, name: d, type: "LABORATORY", acceptsOutsideRequisitions: false });
+    }
+    await tx.insert(staffAffiliations).values({ id: newId("aff"), userId: adminId, hospitalId, status: "ACTIVE", verifiedTx: txHash, position: "Hospital administrator" });
+    await tx.update(hospitalApplications).set({ hospitalId }).where(eq(hospitalApplications.id, app.id));
+    return { hospitalId, code, txHash };
   });
-  for (const d of app.departments) {
-    await db.insert(departments).values({ id: newId("dep"), hospitalId, name: d, type: "LABORATORY", acceptsOutsideRequisitions: false });
-  }
-  await db.insert(staffAffiliations).values({ id: newId("aff"), userId: adminId, hospitalId, status: "ACTIVE", verifiedTx: txHash, position: "Hospital administrator" });
-  await db.update(hospitalApplications).set({ status: "APPROVED", hospitalId, decidedAt: new Date() }).where(eq(hospitalApplications.id, app.id));
-  return { hospitalId, code, txHash };
 }
 
 export async function rejectApplication(actor: Actor, applicationId: string, note: string) {

@@ -55,6 +55,10 @@ function Review({ app, busy, onApprove, onReject }: { app: App; busy: boolean; o
         <Banner tone="danger">
           <b>This admin wallet is already bound to {app.walletBoundTo}.</b> One wallet administers one hospital, so the ledger will refuse this application. Reject it and ask the hospital for a different wallet.
         </Banner>
+      ) : app.conflict ? (
+        <Banner tone="danger">
+          <b>{app.conflict}</b> The administrator's account could not be created, so this application cannot be approved. Reject it and ask the hospital to apply again.
+        </Banner>
       ) : (
         <label className="check">
           <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
@@ -66,7 +70,7 @@ function Review({ app, busy, onApprove, onReject }: { app: App; busy: boolean; o
         <input className="input" id={"note" + app.id} value={note} onChange={(e) => setNote(e.target.value)} />
       </div>
       <div className="row grow-sm">
-        <button className="btn btn-primary" disabled={busy || !checked || Boolean(app.walletBoundTo)} onClick={onApprove}>
+        <button className="btn btn-primary" disabled={busy || !checked || Boolean(app.walletBoundTo) || Boolean(app.conflict)} onClick={onApprove}>
           Approve and sign
         </button>
         <button className="btn btn-danger-outline" disabled={busy} onClick={() => onReject(note)}>

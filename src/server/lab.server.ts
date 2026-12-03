@@ -4,7 +4,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "~/db/index.server";
 import { departments, hospitals, labRequests, labResults, patients, users } from "~/db/schema";
 import { testsFor, tokenHoursFor, tokenValidityLabel } from "~/lib/labCatalogue";
-import { type Actor, assertVerified, requireRole } from "./actor.server";
+import { type Actor, activeHere, assertVerified, requireRole } from "./actor.server";
 import { hexHash, idHash, isTokenValidOnChain, relay } from "./chain.server";
 import { doctorCanRead } from "./consent.server";
 import { badRequest, decryptFor, encryptFor, forbidden, newId, nextCode, notFound, sha256 } from "./util.server";
@@ -152,9 +152,12 @@ async function names() {
 
 export async function labQueue(actor: Actor) {
   const { departmentId } = technicianDepartment(actor);
+  const header = { department: actor.working!.departmentName, hospital: actor.working!.hospitalName, verified: activeHere(actor) };
+  // A technician whose affiliation or hospital is suspended, or not yet verified, sees no requisitions (least privilege).
+  if (!header.verified) return { ...header, requests: [] };
   const [rows, n] = await Promise.all([departmentRequests(departmentId), names()]);
   return {
-    department: actor.working!.departmentName, hospital: actor.working!.hospitalName, verified: actor.working!.status === "ACTIVE",
+    ...header,
     // Only this department's open requisitions. Other departments' requisitions are never loaded.
     requests: rows.filter((r) => r.q.status === "PENDING").map((r) => technicianView(r.q, r.patient, r.code, n.doctor(r.q.orderingPhysicianId), n.hospital(r.q.orderingHospitalId))),
   };

@@ -1,14 +1,14 @@
 // The unified timeline (FR8), clinical entry with the Contraindication Engine (FR3),
 // the Immutable Addendum (FR4), nursing observations (FR7) and admissions.
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
-import { db } from "~/db/index.server";
+import { db, type DB } from "~/db/index.server";
 import {
   admissions, clinicalRecords, departments, disputes, hospitals, labRequests, labResults, patients, users,
   type Medication, type Vitals,
 } from "~/db/schema";
 import { checkContraindications, type CheckResult } from "~/lib/engine";
 import { diagnosisName, drugName, isDiagnosis, isDrug } from "~/lib/catalogue";
-import { type Actor, assertVerified, requireRole } from "./actor.server";
+import { type Actor, activeHere, assertVerified, requireRole } from "./actor.server";
 import { hexHash, idHash, relay } from "./chain.server";
 import { doctorCanRead } from "./consent.server";
 import { badRequest, canonicalJson, decryptFor, forbidden, newId, notFound, sha256 } from "./util.server";
@@ -47,9 +47,12 @@ export type NewRecord = {
   status?: string;
 };
 
+/** Anything that can run queries: the database itself, or a transaction open on it. */
+type Exec = Pick<DB, "select" | "insert" | "update">;
+
 /** Builds the next link of a patient's chain: hash = SHA-256(previous hash + the record's content). */
-export async function buildRecord(input: NewRecord) {
-  const [last] = await db
+export async function buildRecord(input: NewRecord, exec: Exec = db) {
+  const [last] = await exec
     .select({ recordHash: clinicalRecords.recordHash })
     .from(clinicalRecords)
     .where(eq(clinicalRecords.patientId, input.patientId))
@@ -73,12 +76,31 @@ export async function buildRecord(input: NewRecord) {
   return { ...row, previousRecordHash, recordHash, status: input.status ?? "ACTIVE" };
 }
 
-/** Anchors the hash on the ledger, then stores the record. An entry that cannot be anchored is not saved. */
-async function saveAnchored(input: NewRecord, anchor: (row: Awaited<ReturnType<typeof buildRecord>>) => Promise<string>) {
-  const row = await buildRecord(input);
-  const txHash = await anchor(row);
-  await db.insert(clinicalRecords).values({ ...row, txHash });
-  return { ...row, txHash };
+type Built = Awaited<ReturnType<typeof buildRecord>>;
+type Saved = Built & { txHash: string };
+
+/**
+ * Anchors the hash on the ledger, then stores the record, inside one database transaction.
+ * The patient's row is locked first, so entries written to one record at the same moment are chained one after the
+ * other: the second waits until the first is stored, then links to it. Without the lock both would link to the same
+ * previous record and the chain would split. `check` runs under the lock before anything is anchored; `after` makes
+ * the caller's own changes in the same transaction. If anchoring or any later step fails, nothing is stored.
+ * Inside the transaction only `tx` may be used: the embedded database would wait for itself on `db`.
+ */
+async function saveAnchored(
+  input: NewRecord,
+  anchor: (row: Built) => Promise<string>,
+  hooks: { check?: (tx: Exec) => Promise<void>; after?: (tx: Exec, row: Saved) => Promise<void> } = {},
+): Promise<Saved> {
+  return db.transaction(async (tx) => {
+    await tx.select({ id: patients.id }).from(patients).where(eq(patients.id, input.patientId)).for("update");
+    await hooks.check?.(tx);
+    const row = await buildRecord(input, tx);
+    const saved = { ...row, txHash: await anchor(row) };
+    await tx.insert(clinicalRecords).values(saved);
+    await hooks.after?.(tx, saved);
+    return saved;
+  });
 }
 
 const anchorPlain = (row: { id: string; recordHash: string; hospitalId: string }) =>
@@ -91,6 +113,10 @@ async function assertCanRead(actor: Actor, patient: Awaited<ReturnType<typeof lo
     return;
   }
   if (actor.role === "doctor") {
+    // Two conditions, both checked on the ledger. The doctor must still be verified at the hospital he or she is
+    // working at, so that suspending the doctor or the whole hospital ends access at once, even where a patient's
+    // consent has not yet expired. And the contract must hold an unexpired consent or override for this patient.
+    await assertVerified(actor);
     if (await doctorCanRead(actor, patient.wallet)) return;
     throw forbidden("You do not have access to this patient's record. Request access, or use the emergency override.");
   }
@@ -100,7 +126,7 @@ async function assertCanRead(actor: Actor, patient: Awaited<ReturnType<typeof lo
 
 async function nurseAdmission(actor: Actor, patientId: string) {
   if (actor.role !== "nurse" || !actor.hospitalId || !actor.working?.departmentId) return null;
-  if (actor.working.status !== "ACTIVE") return null;
+  if (!activeHere(actor)) return null;
   const [a] = await db
     .select()
     .from(admissions)
@@ -233,9 +259,8 @@ function describeConflict(result: Extract<CheckResult, { allowed: false }>, hist
 
 async function doctorWithAccess(actor: Actor, patientId: string) {
   requireRole(actor, "doctor");
-  await assertVerified(actor);
   const patient = await loadPatient(patientId);
-  await assertCanRead(actor, patient);
+  await assertCanRead(actor, patient); // includes the check that the doctor is verified at the working hospital
   return patient;
 }
 
@@ -260,25 +285,34 @@ export async function createEntry(actor: Actor, patientId: string, input: EntryI
   // Algorithm 1: a conflict returns false and nothing is written.
   if (!result.allowed) return { saved: false as const, conflict: describeConflict(result, history) };
 
-  let ward: typeof departments.$inferSelect | null = null;
-  if (input.admission?.departmentId) {
-    const [d] = await db.select().from(departments).where(eq(departments.id, input.admission.departmentId));
-    if (!d || d.hospitalId !== actor.hospitalId || d.type !== "WARD") throw badRequest("Choose a ward of the hospital you are working at.");
-    const [open] = await db.select().from(admissions).where(and(eq(admissions.patientId, patientId), eq(admissions.status, "ADMITTED")));
-    if (open) throw badRequest("This patient is already admitted. Discharge the patient before a new admission.");
-    ward = d;
-  }
+  const ward = input.admission?.departmentId ? await wardOf(actor, input.admission.departmentId) : null;
   const row = await saveAnchored(
     { patientId, hospitalId: actor.hospitalId!, authorId: actor.userId, recordType: "consultation", diagnosis: e.diagnoses, prescribedMedications: e.medications, notes: e.notes },
     anchorPlain,
+    {
+      // Checked under the patient's lock, so two doctors cannot admit the same patient at the same moment.
+      check: async (tx) => {
+        if (!ward) return;
+        const [open] = await tx.select().from(admissions).where(and(eq(admissions.patientId, patientId), eq(admissions.status, "ADMITTED")));
+        if (open) throw badRequest("This patient is already admitted. Discharge the patient before a new admission.");
+      },
+      after: async (tx) => {
+        if (!ward) return;
+        await tx.insert(admissions).values({
+          id: newId("adm"), patientId, hospitalId: actor.hospitalId!, departmentId: ward.id, bed: input.admission?.bed?.trim() || null,
+          reason: input.admission?.reason?.trim() || e.diagnoses.map(diagnosisName).join(", ") || null, admittedBy: actor.userId,
+        });
+      },
+    },
   );
-  if (ward) {
-    await db.insert(admissions).values({
-      id: newId("adm"), patientId, hospitalId: actor.hospitalId!, departmentId: ward.id, bed: input.admission?.bed?.trim() || null,
-      reason: input.admission?.reason?.trim() || e.diagnoses.map(diagnosisName).join(", ") || null, admittedBy: actor.userId,
-    });
-  }
   return { saved: true as const, recordId: row.id, txHash: row.txHash, recordHash: row.recordHash, admittedTo: ward?.name ?? null };
+}
+
+/** A ward of the hospital the doctor is working at, or a refusal. */
+async function wardOf(actor: Actor, departmentId: string) {
+  const [d] = await db.select().from(departments).where(eq(departments.id, departmentId));
+  if (!d || d.hospitalId !== actor.hospitalId || d.type !== "WARD") throw badRequest("Choose a ward of the hospital you are working at.");
+  return d;
 }
 
 export async function dischargePatient(actor: Actor, admissionId: string) {
@@ -331,13 +365,22 @@ export async function disputeRecord(actor: Actor, recordId: string, input: { cor
   if (notes.length < 10) throw badRequest("Explain the clinical reason for the dispute.");
 
   // The original is never edited or deleted. A new record points to it, and the original is only re-labelled.
+  const disputeId = newId("dsp");
   const addendum = await saveAnchored(
     { patientId: original.patientId, hospitalId: actor.hospitalId!, authorId: actor.userId, recordType: "addendum", diagnosis: corrected, notes, contradictsRecordId: original.id },
     (row) => relay("anchorAddendum", [idHash(original.id), idHash(row.id), hexHash(row.recordHash), idHash(row.hospitalId)]),
+    {
+      // Checked again under the patient's lock: of two doctors disputing the same record at once, only the first succeeds.
+      check: async (tx) => {
+        const [now] = await tx.select({ status: clinicalRecords.status }).from(clinicalRecords).where(eq(clinicalRecords.id, original.id));
+        if (now?.status !== "ACTIVE") throw badRequest("This record has already been disputed.");
+      },
+      after: async (tx, row) => {
+        await tx.update(clinicalRecords).set({ status: "DISPUTED" }).where(eq(clinicalRecords.id, original.id));
+        await tx.insert(disputes).values({ id: disputeId, originalRecordId: original.id, newAddendumId: row.id, practitionerId: actor.userId, txHash: row.txHash });
+      },
+    },
   );
-  await db.update(clinicalRecords).set({ status: "DISPUTED" }).where(eq(clinicalRecords.id, original.id));
-  const disputeId = newId("dsp");
-  await db.insert(disputes).values({ id: disputeId, originalRecordId: original.id, newAddendumId: addendum.id, practitionerId: actor.userId, txHash: addendum.txHash });
   return { disputeId, addendumId: addendum.id, originalRecordId: original.id, txHash: addendum.txHash };
 }
 
@@ -345,6 +388,8 @@ export async function disputeRecord(actor: Actor, recordId: string, input: { cor
 export async function wardList(actor: Actor) {
   requireRole(actor, "nurse");
   if (!actor.hospitalId || !actor.working?.departmentId) throw forbidden("You are not assigned to a ward.");
+  // A nurse whose affiliation or hospital is suspended, or not yet verified, sees no patients (least privilege).
+  if (!activeHere(actor)) return { ward: actor.working.departmentName, hospital: actor.working.hospitalName, verified: false, patients: [], awaited: [] };
   const rows = await db
     .select({ a: admissions, p: patients, name: users.name })
     .from(admissions)

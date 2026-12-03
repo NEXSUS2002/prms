@@ -84,6 +84,12 @@ export function requireRole(actor: Actor, ...roles: Role[]) {
 }
 
 /**
+ * Active at the working hospital according to the database: the affiliation is verified and not suspended, and the
+ * hospital itself is not suspended. Used to decide what a nurse or technician may list; every write also checks the ledger.
+ */
+export const activeHere = (actor: Actor) => actor.working?.status === "ACTIVE" && actor.working.hospitalStatus === "ACTIVE";
+
+/**
  * A practitioner may write to a record only while verified at the working hospital:
  * the affiliation must be active in the database AND on the smart contract.
  */

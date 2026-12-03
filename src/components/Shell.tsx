@@ -130,6 +130,7 @@ export function Shell({ nav }: { nav: NavItem[] }) {
   const me = useMe();
   const router = useRouter();
   const verified = me.working ? me.working.status === "ACTIVE" : true;
+  const hospitalSuspended = me.working?.hospitalStatus === "SUSPENDED";
   const where = me.working?.hospitalName ?? (me.user.role === "registrar" ? "Network registry" : "My health record");
   const signOut = async () => {
     await authClient.signOut();
@@ -177,7 +178,14 @@ export function Shell({ nav }: { nav: NavItem[] }) {
             </div>
           </header>
           <main className="content">
-            {me.working && !verified && me.user.role !== "hospital_admin" ? (
+            {hospitalSuspended ? (
+              <div className="banner banner-danger" role="status">
+                <Icon name="warn" />
+                <div>
+                  <b>{me.working!.hospitalName} is suspended on the network.</b> The registrar has suspended this hospital, so its staff cannot work with patient records until it is reinstated.
+                </div>
+              </div>
+            ) : me.working && !verified && me.user.role !== "hospital_admin" ? (
               <div className="banner banner-warn" role="status">
                 <Icon name="warn" />
                 <div>

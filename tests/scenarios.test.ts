@@ -12,6 +12,7 @@ import { loadActor, type Actor } from "~/server/actor.server";
 import { accountAt, chain, contractAddress, idHash, read } from "~/server/chain.server";
 import * as consent from "~/server/consent.server";
 import { deployContract } from "~/server/deploy.server";
+import { getEnv } from "~/server/env.server";
 import * as lab from "~/server/lab.server";
 import * as records from "~/server/records.server";
 import * as registry from "~/server/registry.server";
@@ -54,7 +55,17 @@ beforeAll(async () => {
   indexOf = seeded.indexOf;
 });
 
-describe("seed integrity", () => {
+describe("record integrity", () => {
+  it("two entries saved at the same moment are chained one after the other", async () => {
+    // Both start before either is stored. Each must link to the other in turn, never both to the same record.
+    const ojo = await actor(OJO);
+    const vitals = { temperature_c: 36.8, pulse_bpm: 80, respiratory_rate: 16, blood_pressure: "120/80", spo2_percent: 99 };
+    await Promise.all([
+      records.recordObservation(ojo, "pat_07", { vitals, notes: "First of two simultaneous entries." }),
+      records.recordObservation(ojo, "pat_07", { vitals, notes: "Second of two simultaneous entries." }),
+    ]);
+    expect((await records.verifyChain("pat_07")).valid).toBe(true);
+  });
   it("every patient's hash chain verifies", async () => {
     for (const p of await db.select().from(t.patients)) expect((await records.verifyChain(p.id)).valid).toBe(true);
   });
@@ -342,8 +353,23 @@ describe("FR9 admitting a hospital (registrar)", () => {
   });
   it("a public application is validated and queued", async () => {
     await refuses(registry.submitApplication({ name: "X", city: "Y", state: "Z", level: "secondary", facilityRegistrationNo: "N", departments: [], adminName: "A", adminEmail: "a@b.c", adminWallet: "nope", adminPassword: "password1" }), 400);
-    const res = await registry.submitApplication({ name: "Delta Clinic", city: "Asaba", state: "Delta", level: "primary", facilityRegistrationNo: "DT/1", departments: ["Haematology"], adminName: "Ada Obi", adminEmail: "ada@delta.test", adminWallet: accountAt(58).address, adminPassword: "password1" });
+    const delta = { name: "Delta Clinic", city: "Asaba", state: "Delta", level: "primary", facilityRegistrationNo: "DT/1", departments: ["Haematology"], adminName: "Ada Obi", adminEmail: "ada@delta.test", adminWallet: accountAt(58).address, adminPassword: "password1" };
+    // An administrator email or wallet that already belongs to an account would make the approval fail after the
+    // registrar had signed, so such an application is refused at once.
+    await refuses(registry.submitApplication({ ...delta, adminEmail: "emeka@prms.test" }), 400);
+    await refuses(registry.submitApplication({ ...delta, adminWallet: walletOf("usr_pat_08") }), 400);
+    const res = await registry.submitApplication(delta);
     expect(res.reference).toBe("HSP-APP-0011");
+    await refuses(registry.submitApplication({ ...delta, name: "Delta Clinic Annex" }), 400); // same administrator, still waiting
+  });
+  it("an application whose administrator email has since been taken cannot be approved", async () => {
+    // A patient registers with the administrator's email while the application waits for the registrar.
+    const reg = await actor(REGISTRAR);
+    const before = (await registry.registryOverview(reg)).applications.find((a) => a.reference === "HSP-APP-0011")!;
+    expect(before.conflict).toBeNull();
+    await registry.createUserWithPassword({ name: "Ada Obi", email: "ada@delta.test", passwordHash: "x", role: "patient" });
+    const after = (await registry.registryOverview(reg)).applications.find((a) => a.reference === "HSP-APP-0011")!;
+    expect(after.conflict).toMatch(/email/);
   });
 });
 
@@ -381,9 +407,11 @@ describe("FR10 hospital administration (Hospital A)", () => {
     const kemi = await actor(ADMIN_A);
     const zainab = (await registry.listStaff(kemi)).staff.find((s) => s.userId === RAD)!;
     await registry.confirmStaffSuspension(kemi, zainab.affiliationId, await sign(ADMIN_A, "suspendPractitioner", [walletOf(RAD)]));
+    expect((await lab.labQueue(await actor(RAD))).requests).toEqual([]); // a suspended technician sees no requisitions
     const req = await lab.labRequestForUpload(await actor(RAD), "lrq_0002");
     await refuses(lab.uploadResult(await actor(RAD), "lrq_0002", { token: req.token!, result: "Clear lung fields." }), 403);
     await registry.confirmStaffVerification(kemi, zainab.affiliationId, await sign(ADMIN_A, "verifyPractitioner", [walletOf(RAD), "MLSCN/SEED/0002"]));
+    expect((await lab.labQueue(await actor(RAD))).requests.map((r) => r.code)).toContain("LRQ-0002");
     const ok = await lab.uploadResult(await actor(RAD), "lrq_0002", { token: req.token!, result: "Clear lung fields." });
     expect(ok.code).toBe("LRQ-0002");
   });
@@ -470,9 +498,34 @@ describe("expiry (run last: these move the chain's clock)", () => {
     await refuses(records.getTimeline(bello, "pat_10"), 403);
   });
   it("a hospital suspended by the registrar loses its practitioners' standing", async () => {
+    // A consent given before the suspension must stop working with it.
+    await sign("usr_pat_01", "grantAccess", [walletOf("usr_dr_c")]);
+    expect((await records.getTimeline(await actor("usr_dr_c"), "pat_01")).patient.id).toBe("pat_01");
     const tx = await sign(REGISTRAR, "setHospitalActive", [idHash("hosp_c"), false]);
     await registry.confirmHospitalStatus(await actor(REGISTRAR), "hosp_c", tx);
     expect(await read<boolean>("isVerifiedAt", [walletOf("usr_dr_c"), idHash("hosp_c")])).toBe(false);
+    await refuses(records.getTimeline(await actor("usr_dr_c"), "pat_01"), 403);
     await refuses(consent.requestAccess(await actor("usr_dr_c"), "pat_01"), 403);
+    expect((await lab.labQueue(await actor("usr_lab_c"))).requests).toEqual([]);
+  });
+});
+
+describe("configuration", () => {
+  it("the deployed server refuses to start with a publicly known authentication secret", () => {
+    const saved = { VERCEL: process.env.VERCEL, BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET };
+    try {
+      process.env.VERCEL = "1";
+      for (const known of ["change-me-to-a-long-random-string-before-deploying", "prms-development-secret-change-me", ""]) {
+        process.env.BETTER_AUTH_SECRET = known;
+        expect(() => getEnv(), known || "(not set)").toThrow(/BETTER_AUTH_SECRET/);
+      }
+      process.env.BETTER_AUTH_SECRET = "a-private-random-value-only-this-deployment-knows-1234";
+      expect(getEnv().authSecret).toBe(process.env.BETTER_AUTH_SECRET);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 });
