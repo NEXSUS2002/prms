@@ -7,7 +7,9 @@ import { createWalletClient, http } from "viem";
 import { prmsAbi } from "~/chain/abi";
 import { db, getDbHandle } from "~/db/index.server";
 import * as t from "~/db/schema";
+import { diagnosisName } from "~/lib/catalogue";
 import { checkContraindications } from "~/lib/engine";
+import { extractHospitals, recordExtract } from "~/lib/extract";
 import { loadActor, type Actor } from "~/server/actor.server";
 import { accountAt, chain, contractAddress, idHash, read } from "~/server/chain.server";
 import * as consent from "~/server/consent.server";
@@ -17,6 +19,7 @@ import * as lab from "~/server/lab.server";
 import * as records from "~/server/records.server";
 import * as registry from "~/server/registry.server";
 import { seedAll } from "~/server/seed.server";
+import { decryptFor, encryptFor, sha256 } from "~/server/util.server";
 import cases from "../seed/data/prescription_test_cases.json";
 
 let indexOf: Map<string, number>;
@@ -37,6 +40,10 @@ const refuses = async (p: Promise<unknown>, status: number) => {
   await expect(p).rejects.toMatchObject({ status });
 };
 const med = (drug: string, ongoing = false) => ({ drug, dose: "1 tab", frequency: "once daily", duration: "7 days", ongoing });
+const b64 = (data: string | Buffer) => Buffer.from(data).toString("base64");
+// The smallest files the server recognises by their first bytes as a JPEG and a PNG image.
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
 async function timeTravel(seconds: number) {
   const { env } = chain();
   for (const [method, params] of [["evm_increaseTime", [seconds]], ["evm_mine", []]] as const) {
@@ -273,11 +280,84 @@ describe("FR5/FR6 laboratory workflow", () => {
     expect(sealed.result).toBeNull();
     expect(sealed.sealed).toBe(true);
   });
-  it("the radiology technician can fulfil the imaging token created above", async () => {
+  it("FR6 images: anything that is not a JPEG or PNG, too many images or too many bytes is refused without using the token", async () => {
     const rad = await actor(RAD);
     const req = await lab.labRequestForUpload(rad, cxr);
-    expect((await lab.uploadResult(rad, cxr, { token: req.token!, result: "Right lower zone consolidation." })).code).toMatch(/^LRQ-/);
-    expect(fbc).not.toBe("");
+    const upload = (images: Array<{ name: string; data: string }>, result = "x") => lab.uploadResult(rad, cxr, { token: req.token!, result, images });
+    await refuses(upload([{ name: "film.jpg", data: b64("<svg onload=alert(1)>") }]), 400); // the name says JPEG, the bytes do not
+    await refuses(upload([{ name: "report.pdf", data: b64("%PDF-1.7") }]), 400);
+    await refuses(upload(Array.from({ length: 5 }, () => ({ name: "a.jpg", data: b64(JPEG) }))), 400);
+    await refuses(upload([{ name: "big.jpg", data: b64(Buffer.concat([JPEG, Buffer.alloc(3_000_000)])) }]), 400);
+    await refuses(upload([], "   "), 400); // neither findings nor an image
+    expect(await read<boolean>("isTokenValid", ["0x" + req.tokenHash])).toBe(true);
+  });
+  it("FR6 images: the radiology technician uploads the films; only the patient and the ordering physician can open them", async () => {
+    const rad = await actor(RAD);
+    const req = await lab.labRequestForUpload(rad, cxr);
+    const res = await lab.uploadResult(rad, cxr, {
+      token: req.token!, result: "Right lower zone consolidation.",
+      images: [{ name: "C:\\fakepath\\../PA view.jpg", data: b64(JPEG) }, { name: "lateral.png", data: b64(PNG) }],
+    });
+    expect(res.images).toBe(2);
+    const patient = await actor("usr_pat_06");
+    const item = (await records.getTimeline(patient, "pat_06")).labs.find((l) => l.id === cxr)!;
+    expect(item.images.map((i) => i.name)).toEqual(["PA view.jpg", "lateral.png"]); // the path is stripped from the name
+    const [pa, lateral] = item.images;
+    expect((await lab.labImage(patient, pa.id)).bytes.equals(JPEG)).toBe(true);
+    expect((await lab.labImage(await actor(ADE), lateral.id)).type).toBe("image/png");
+    expect((await lab.doctorOrders(await actor(ADE))).find((o) => o.id === cxr)!.images.length).toBe(2);
+    expect((await lab.labHistory(rad)).find((h) => h.code === res.code)!.images).toBe(2);
+    // Okafor has the patient's consent (granted above) but did not order the test: he sees neither the result nor its images.
+    expect((await records.getTimeline(await actor(OKA), "pat_06")).labs.find((l) => l.id === cxr)!.images).toEqual([]);
+    await refuses(lab.labImage(await actor(OKA), pa.id), 403);
+    await refuses(lab.labImage(rad, pa.id), 403); // the technician who uploaded it
+    await refuses(lab.labImage(await actor("usr_pat_01"), pa.id), 403); // another patient
+  });
+  it("FR6 images: each image is stored encrypted and its fingerprint is inside the anchored result, so a swapped image is refused", async () => {
+    const [result] = await db.select().from(t.labResults).where(eq(t.labResults.requestId, cxr));
+    const images = await db.select().from(t.labImages).where(eq(t.labImages.resultId, result.id));
+    const pa = images.find((i) => i.position === 1)!;
+    expect(pa.payload).not.toContain(b64(JPEG).slice(0, 12));
+    const plaintext = decryptFor(ADE, result.resultPayload);
+    expect(sha256(plaintext)).toBe(result.resultHash); // the hash anchored on the ledger
+    expect(JSON.parse(plaintext).images.map((i: { sha256: string }) => i.sha256)).toEqual([sha256(JPEG), sha256(PNG)]);
+    await db.update(t.labImages).set({ payload: encryptFor(ADE, PNG) }).where(eq(t.labImages.id, pa.id));
+    await refuses(lab.labImage(await actor("usr_pat_06"), pa.id), 409);
+    await db.update(t.labImages).set({ payload: pa.payload }).where(eq(t.labImages.id, pa.id));
+    expect((await lab.labImage(await actor("usr_pat_06"), pa.id)).bytes.equals(JPEG)).toBe(true);
+  });
+  it("two uploads for the same requisition at the same moment: one is accepted, the other refused with a clear message", async () => {
+    const tech = await actor(HAEM);
+    const req = await lab.labRequestForUpload(tech, fbc);
+    const outcomes = await Promise.allSettled([1, 2].map((n) => lab.uploadResult(tech, fbc, { token: req.token!, result: `Upload ${n}: Hb 11.8 g/dL` })));
+    expect(outcomes.filter((o) => o.status === "fulfilled").length).toBe(1);
+    expect((outcomes.find((o) => o.status === "rejected") as PromiseRejectedResult).reason).toMatchObject({ status: 400 });
+    expect((await db.select().from(t.labResults).where(eq(t.labResults.requestId, fbc))).length).toBe(1);
+  });
+});
+
+describe("FR8 the patient's record extract (download or print)", () => {
+  it("one hospital's extract keeps the correction another hospital made, beneath the entry it corrects", async () => {
+    const tl = await records.getTimeline(await actor("usr_pat_08"), "pat_08");
+    expect(extractHospitals(tl).map((h) => h.id)).toEqual(expect.arrayContaining(["hosp_a", "hosp_b"]));
+    const a = recordExtract(tl, "hosp_a");
+    expect(a.scope?.id).toBe("hosp_a");
+    expect(a.entries.every((e) => e.record.hospitalId === "hosp_a")).toBe(true);
+    expect(a.entries.find((e) => e.record.id === "rec_0019")!.correction?.id).toBe("rec_0021");
+    expect(a.entries.map((e) => e.record.id)).not.toContain("rec_0021"); // printed beneath, not a second time
+    expect(a.diagnoses).toContain(diagnosisName("malaria"));
+    expect(a.diagnoses).not.toContain(diagnosisName("typhoid_fever")); // replaced by the correction
+    expect(a.labs.map((l) => l.code)).toContain("LRQ-0003"); // performed by Hospital A's laboratory
+
+    const b = recordExtract(tl, "hosp_b");
+    expect(b.entries.find((e) => e.record.id === "rec_0021")!.corrects?.id).toBe("rec_0019"); // names what it corrects
+    expect(b.entries.map((e) => e.record.id)).not.toContain("rec_0019");
+    expect(b.labs.map((l) => l.code)).toContain("LRQ-0003"); // ordered from Hospital B
+
+    const all = recordExtract(tl, "all");
+    expect(all.scope).toBeNull();
+    const printed = all.entries.flatMap((e) => (e.correction ? [e.record.id, e.correction.id] : [e.record.id]));
+    expect([...printed].sort()).toEqual(tl.records.map((r) => r.id).sort()); // every entry, each once
   });
 });
 

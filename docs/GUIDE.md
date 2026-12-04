@@ -31,7 +31,10 @@ MetaMask app first, as on a computer.
    original stays, marked disputed, and an NSAID that was blocked before is now allowed.
 5. **Laboratory (FR5, FR6, FR11).** As `dr_bello`, order a Full blood count for Adaeze at Oke-Ado Teaching
    Hospital. As `lab_haem`, find the requisition in the queue and upload a result. The expired GeneXpert
-   requisition is refused.
+   requisition is refused. As `lab_rad`, open the chest X-ray requisition and attach images of the film with the
+   findings; Chinedu Obi (`chinedu`) and Dr Adebayo, who ordered it, see them.
+   **Record copy (FR8).** As `emeka`, open Download, choose Oke-Ado Teaching Hospital and print, or save as PDF:
+   the correction Mainland General made is printed under the entry it replaced.
 6. **Nursing (FR7).** As `nurse_ojo`, see the three admitted patients and record vital signs.
 7. **Administration (FR9, FR10, FR13).** As `admin_a`, verify Dr Umeh and add a department. As `registrar`,
    approve Lakeside District Hospital. Riverbend is refused because its wallet already administers another hospital.
@@ -63,6 +66,10 @@ Seeded consent expires 24 hours after seeding. Before a demonstration on Sepolia
 | `WALLET_MNEMONIC` | Phrase that every seeded wallet is derived from. The server uses account 1 as the relayer. Secret |
 | `CONTRACT_ADDRESS` | Read from `deployments/` locally; required on Vercel |
 | `SEED_FUND_ETH` | Sepolia only: test ETH the seed gives each wallet (default `0.002`) |
+
+**Updates that change the database.** When an update adds a file to `drizzle/` (a migration), run `pnpm db:migrate`
+with the Neon `DATABASE_URL` *before* pushing, so the tables exist when Vercel starts the new version. Migrations
+only add tables and indexes so far, so the version still running keeps working. Running it twice does nothing.
 
 Do not run `pnpm dev` against Sepolia while the live site is in use: both would send transactions from the same
 relayer account and their transaction numbers (nonces) would clash.

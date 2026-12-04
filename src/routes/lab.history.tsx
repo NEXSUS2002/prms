@@ -41,6 +41,7 @@ function History() {
                     </td>
                     <td data-l="Investigation">
                       <b>{r.investigation}</b>
+                      {r.images ? <div className="small muted">with {r.images === 1 ? "1 image" : `${r.images} images`}</div> : null}
                     </td>
                     <td data-l="Patient no." className="mono">
                       {r.patientCode}

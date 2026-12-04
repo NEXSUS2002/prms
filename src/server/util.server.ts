@@ -19,7 +19,8 @@ export const badRequest = (m: string) => new AppError(400, m);
 
 export const newId = (prefix: string) => `${prefix}_${randomBytes(6).toString("hex")}`;
 
-export const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+/** SHA-256 in hex of text (as UTF-8) or of raw bytes, such as an image. */
+export const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 
 /** JSON with object keys sorted, so the same record always produces the same hash. */
 export function canonicalJson(value: unknown): string {
@@ -52,19 +53,25 @@ function keyFor(physicianId: string, secret = getEnv().authSecret): Buffer {
   return Buffer.from(hkdfSync("sha256", secret, "prms-lab-result", physicianId, 32));
 }
 
-export function encryptFor(physicianId: string, plaintext: string, secret?: string): string {
+/** Encrypts text (a result) or bytes (an image) as "iv.tag.ciphertext", each part in base64. */
+export function encryptFor(physicianId: string, plaintext: string | Uint8Array, secret?: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", keyFor(physicianId, secret), iv);
-  const body = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const data = typeof plaintext === "string" ? Buffer.from(plaintext, "utf8") : plaintext;
+  const body = Buffer.concat([cipher.update(data), cipher.final()]);
   return [iv.toString("base64"), cipher.getAuthTag().toString("base64"), body.toString("base64")].join(".");
 }
 
-export function decryptFor(physicianId: string, payload: string, secret?: string): string {
+/** Opens what encryptFor sealed. Throws if the key is wrong or a single byte was changed (GCM's tag check). */
+export function decryptBytesFor(physicianId: string, payload: string, secret?: string): Buffer {
   const [iv, tag, body] = payload.split(".").map((p) => Buffer.from(p, "base64"));
   const decipher = createDecipheriv("aes-256-gcm", keyFor(physicianId, secret), iv);
   decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
+  return Buffer.concat([decipher.update(body), decipher.final()]);
 }
+
+export const decryptFor = (physicianId: string, payload: string, secret?: string): string =>
+  decryptBytesFor(physicianId, payload, secret).toString("utf8");
 
 export const isAddress = (v: unknown): v is `0x${string}` => typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v);
 export const lower = (a: string) => a.toLowerCase();

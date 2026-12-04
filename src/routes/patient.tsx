@@ -10,6 +10,7 @@ export const Route = createFileRoute("/patient")({
         { to: "/patient", label: "Timeline", icon: "timeline", exact: true },
         { to: "/patient/access", label: "Access", icon: "key" },
         { to: "/patient/audit", label: "Audit log", icon: "shield" },
+        { to: "/patient/record", label: "Download", icon: "print" },
       ]}
     />
   ),

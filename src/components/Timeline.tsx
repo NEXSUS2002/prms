@@ -3,7 +3,7 @@ import { fmtDate, fmtDateTime } from "~/lib/format";
 import type { LabItem, Timeline as TimelineData, TimelineRecord } from "~/lib/types";
 import { Badge, Empty, Hash } from "./ui";
 
-const TITLE: Record<string, string> = { consultation: "Consultation", observation: "Nursing observation", addendum: "Correction" };
+export const TITLE: Record<string, string> = { consultation: "Consultation", observation: "Nursing observation", addendum: "Correction" };
 
 export function parseResult(raw: string | null): { result: string; comment: string } | null {
   if (!raw) return null;
@@ -13,6 +13,35 @@ export function parseResult(raw: string | null): { result: string; comment: stri
   } catch {
     return { result: raw, comment: "" };
   }
+}
+
+export const labImageUrl = (id: string) => `/api/lab-images/${encodeURIComponent(id)}`;
+
+/** Thumbnails of the images attached to a laboratory result; each opens full size in a new tab. */
+export function LabImages({ images, label }: { images: LabItem["images"]; label: string }) {
+  if (!images.length) return null;
+  return (
+    <div className="lab-images">
+      {images.map((img, i) => (
+        <a key={img.id} href={labImageUrl(img.id)} target="_blank" rel="noreferrer" title={`Open ${img.name} full size`}>
+          <img src={labImageUrl(img.id)} alt={`${label}, image ${i + 1} of ${images.length}`} loading="lazy" />
+        </a>
+      ))}
+    </div>
+  );
+}
+
+/** The text of a result, its comment and its images. */
+export function LabResultBody({ raw, images, label }: { raw: string | null; images: LabItem["images"]; label: string }) {
+  const res = parseResult(raw);
+  if (!res && !images.length) return null;
+  return (
+    <>
+      {res?.result ? <div className="result-text">{res.result}</div> : null}
+      {res?.comment ? <p className="small" style={{ margin: "6px 0 0" }}>{res.comment}</p> : null}
+      <LabImages images={images} label={label} />
+    </>
+  );
 }
 
 export function VitalsGrid({ vitals }: { vitals: NonNullable<TimelineRecord["vitals"]> }) {
@@ -54,7 +83,7 @@ function RecordBody({ r }: { r: TimelineRecord }) {
           {r.medications.map((m, i) => (
             <li key={i}>
               <b>{m.name}</b> {[m.dose, m.frequency, m.duration].filter(Boolean).join(", ")}
-              {m.ongoing ? <span className="muted"> · ongoing</span> : null}
+              {m.ongoing && !/ongoing/i.test(m.duration) ? <span className="muted"> · ongoing</span> : null}
             </li>
           ))}
         </ul>
@@ -105,7 +134,6 @@ export function Timeline({ data, action }: { data: TimelineData; action?: (r: Ti
         {entries.map((e, i) => {
           const last = i === entries.length - 1;
           if (e.kind === "lab") {
-            const res = parseResult(e.l.result);
             return (
               <div className="tl-item" key={"lab" + e.l.id}>
                 <div className="tl-rail">
@@ -127,11 +155,8 @@ export function Timeline({ data, action }: { data: TimelineData; action?: (r: Ti
                       </h3>
                       {e.l.status === "FULFILLED" ? <Badge tone="chain">Laboratory result</Badge> : e.l.status === "EXPIRED" ? <Badge>Token expired</Badge> : <Badge tone="pending">Result awaited</Badge>}
                     </div>
-                    {res ? (
-                      <>
-                        <div className="result-text">{res.result}</div>
-                        {res.comment ? <p className="small" style={{ margin: "6px 0 0" }}>{res.comment}</p> : null}
-                      </>
+                    {e.l.result || e.l.images.length ? (
+                      <LabResultBody raw={e.l.result} images={e.l.images} label={e.l.investigation} />
                     ) : e.l.sealed ? (
                       <p className="small muted" style={{ margin: 0 }}>
                         The result is encrypted for the ordering physician.

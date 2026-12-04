@@ -1,4 +1,4 @@
-import { boolean, integer, jsonb, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -130,32 +130,43 @@ export const patients = pgTable("patients", {
   genotype: text("genotype"),
 });
 
-export const accessGrants = pgTable("access_grants", {
-  id: text("id").primaryKey(),
-  patientId: text("patient_id").notNull().references(() => patients.id),
-  practitionerId: text("practitioner_id").notNull().references(() => users.id),
-  hospitalId: text("hospital_id").notNull().references(() => hospitals.id),
-  grantType: text("grant_type").notNull().default("CONSENT"), // CONSENT | EMERGENCY
-  status: text("status").notNull().default("PENDING"), // PENDING | GRANTED | DECLINED | REVOKED | EXPIRED
-  requestedAt: ts("requested_at").notNull().defaultNow(),
-  decidedAt: ts("decided_at"),
-  expiresAt: ts("expires_at"),
-  txHash: text("tx_hash"),
-  revokeTxHash: text("revoke_tx_hash"),
-});
+// PostgreSQL indexes a primary key and a unique column by itself, but not a foreign key. The indexes below are on the
+// columns that the timeline, the consent checks, the ward list and the laboratory queue filter by, so those reads
+// go straight to one patient's (or one department's) rows instead of scanning the whole table as it grows.
+export const accessGrants = pgTable(
+  "access_grants",
+  {
+    id: text("id").primaryKey(),
+    patientId: text("patient_id").notNull().references(() => patients.id),
+    practitionerId: text("practitioner_id").notNull().references(() => users.id),
+    hospitalId: text("hospital_id").notNull().references(() => hospitals.id),
+    grantType: text("grant_type").notNull().default("CONSENT"), // CONSENT | EMERGENCY
+    status: text("status").notNull().default("PENDING"), // PENDING | GRANTED | DECLINED | REVOKED | EXPIRED
+    requestedAt: ts("requested_at").notNull().defaultNow(),
+    decidedAt: ts("decided_at"),
+    expiresAt: ts("expires_at"),
+    txHash: text("tx_hash"),
+    revokeTxHash: text("revoke_tx_hash"),
+  },
+  (t) => [index("access_grants_patient").on(t.patientId), index("access_grants_practitioner").on(t.practitionerId)],
+);
 
-export const admissions = pgTable("admissions", {
-  id: text("id").primaryKey(),
-  patientId: text("patient_id").notNull().references(() => patients.id),
-  hospitalId: text("hospital_id").notNull().references(() => hospitals.id),
-  departmentId: text("department_id").notNull().references(() => departments.id), // a ward
-  bed: text("bed"),
-  reason: text("reason"),
-  admittedBy: text("admitted_by").notNull().references(() => users.id),
-  admittedAt: ts("admitted_at").notNull().defaultNow(),
-  dischargedAt: ts("discharged_at"),
-  status: text("status").notNull().default("ADMITTED"), // ADMITTED | DISCHARGED
-});
+export const admissions = pgTable(
+  "admissions",
+  {
+    id: text("id").primaryKey(),
+    patientId: text("patient_id").notNull().references(() => patients.id),
+    hospitalId: text("hospital_id").notNull().references(() => hospitals.id),
+    departmentId: text("department_id").notNull().references(() => departments.id), // a ward
+    bed: text("bed"),
+    reason: text("reason"),
+    admittedBy: text("admitted_by").notNull().references(() => users.id),
+    admittedAt: ts("admitted_at").notNull().defaultNow(),
+    dischargedAt: ts("discharged_at"),
+    status: text("status").notNull().default("ADMITTED"), // ADMITTED | DISCHARGED
+  },
+  (t) => [index("admissions_patient").on(t.patientId), index("admissions_ward").on(t.departmentId)],
+);
 
 // ---------------------------------------------------------------- clinical records
 export type Medication = { drug: string; dose: string; frequency: string; duration: string; ongoing: boolean };
@@ -167,24 +178,29 @@ export type Vitals = {
   spo2_percent: number | null;
 };
 
-export const clinicalRecords = pgTable("clinical_records", {
-  id: text("id").primaryKey(),
-  seq: serial("seq").notNull(), // insertion order; fixes the order of each patient's hash chain
-  patientId: text("patient_id").notNull().references(() => patients.id),
-  hospitalId: text("hospital_id").notNull().references(() => hospitals.id),
-  authorId: text("author_id").notNull().references(() => users.id),
-  recordType: text("record_type").notNull(), // consultation | observation | addendum
-  diagnosis: jsonb("diagnosis").$type<string[]>().notNull().default([]),
-  prescribedMedications: jsonb("prescribed_medications").$type<Medication[]>().notNull().default([]),
-  notes: text("notes").notNull().default(""),
-  vitals: jsonb("vitals").$type<Vitals | null>(),
-  timestamp: ts("timestamp").notNull().defaultNow(),
-  previousRecordHash: text("previous_record_hash").notNull(),
-  recordHash: text("record_hash").notNull(),
-  contradictsRecordId: text("contradicts_record_id"),
-  txHash: text("tx_hash"),
-  status: text("status").notNull().default("ACTIVE"), // ACTIVE | DISPUTED
-});
+export const clinicalRecords = pgTable(
+  "clinical_records",
+  {
+    id: text("id").primaryKey(),
+    seq: serial("seq").notNull(), // insertion order; fixes the order of each patient's hash chain
+    patientId: text("patient_id").notNull().references(() => patients.id),
+    hospitalId: text("hospital_id").notNull().references(() => hospitals.id),
+    authorId: text("author_id").notNull().references(() => users.id),
+    recordType: text("record_type").notNull(), // consultation | observation | addendum
+    diagnosis: jsonb("diagnosis").$type<string[]>().notNull().default([]),
+    prescribedMedications: jsonb("prescribed_medications").$type<Medication[]>().notNull().default([]),
+    notes: text("notes").notNull().default(""),
+    vitals: jsonb("vitals").$type<Vitals | null>(),
+    timestamp: ts("timestamp").notNull().defaultNow(),
+    previousRecordHash: text("previous_record_hash").notNull(),
+    recordHash: text("record_hash").notNull(),
+    contradictsRecordId: text("contradicts_record_id"),
+    txHash: text("tx_hash"),
+    status: text("status").notNull().default("ACTIVE"), // ACTIVE | DISPUTED
+  },
+  // One index serves both "this patient's records" and "the last link of this patient's chain" (highest seq).
+  (t) => [index("clinical_records_patient_seq").on(t.patientId, t.seq)],
+);
 
 export const disputes = pgTable("disputes", {
   id: text("id").primaryKey(),
@@ -196,35 +212,68 @@ export const disputes = pgTable("disputes", {
 });
 
 // ---------------------------------------------------------------- laboratory
-export const labRequests = pgTable("lab_requests", {
-  id: text("id").primaryKey(),
-  code: text("code").notNull().unique(), // LRQ-0001
-  parentRequisitionId: text("parent_requisition_id").notNull(),
-  patientId: text("patient_id").notNull().references(() => patients.id),
-  orderingPhysicianId: text("ordering_physician_id").notNull().references(() => users.id),
-  orderingHospitalId: text("ordering_hospital_id").notNull().references(() => hospitals.id),
-  targetHospitalId: text("target_hospital_id").notNull().references(() => hospitals.id),
-  departmentId: text("department_id").notNull().references(() => departments.id),
-  investigation: text("investigation").notNull(),
-  specimen: text("specimen"),
-  clinicalIndication: text("clinical_indication"),
-  orderedAt: ts("ordered_at").notNull().defaultNow(),
-  tokenSecret: text("token_secret").notNull(), // delivered only to technicians of the receiving department
-  childTokenHash: text("child_token_hash").notNull().unique(),
-  expiresAt: ts("expires_at").notNull(),
-  txHash: text("tx_hash"),
-  status: text("status").notNull().default("PENDING"), // PENDING | FULFILLED
-});
+export const labRequests = pgTable(
+  "lab_requests",
+  {
+    id: text("id").primaryKey(),
+    code: text("code").notNull().unique(), // LRQ-0001
+    parentRequisitionId: text("parent_requisition_id").notNull(),
+    patientId: text("patient_id").notNull().references(() => patients.id),
+    orderingPhysicianId: text("ordering_physician_id").notNull().references(() => users.id),
+    orderingHospitalId: text("ordering_hospital_id").notNull().references(() => hospitals.id),
+    targetHospitalId: text("target_hospital_id").notNull().references(() => hospitals.id),
+    departmentId: text("department_id").notNull().references(() => departments.id),
+    investigation: text("investigation").notNull(),
+    specimen: text("specimen"),
+    clinicalIndication: text("clinical_indication"),
+    orderedAt: ts("ordered_at").notNull().defaultNow(),
+    tokenSecret: text("token_secret").notNull(), // delivered only to technicians of the receiving department
+    childTokenHash: text("child_token_hash").notNull().unique(),
+    expiresAt: ts("expires_at").notNull(),
+    txHash: text("tx_hash"),
+    status: text("status").notNull().default("PENDING"), // PENDING | FULFILLED
+  },
+  (t) => [
+    index("lab_requests_patient").on(t.patientId),
+    index("lab_requests_department").on(t.departmentId, t.status),
+    index("lab_requests_physician").on(t.orderingPhysicianId),
+  ],
+);
 
-export const labResults = pgTable("lab_results", {
-  id: text("id").primaryKey(),
-  requestId: text("request_id").notNull().unique().references(() => labRequests.id),
-  technicianId: text("technician_id").notNull().references(() => users.id),
-  resultPayload: text("result_payload").notNull(), // AES-256-GCM ciphertext, keyed to the ordering physician
-  resultHash: text("result_hash").notNull(),
-  txHash: text("tx_hash"),
-  uploadedAt: ts("uploaded_at").notNull().defaultNow(),
-});
+export const labResults = pgTable(
+  "lab_results",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id").notNull().unique().references(() => labRequests.id),
+    technicianId: text("technician_id").notNull().references(() => users.id),
+    resultPayload: text("result_payload").notNull(), // AES-256-GCM ciphertext, keyed to the ordering physician
+    resultHash: text("result_hash").notNull(),
+    txHash: text("tx_hash"),
+    uploadedAt: ts("uploaded_at").notNull().defaultNow(),
+  },
+  (t) => [index("lab_results_technician").on(t.technicianId)],
+);
+
+/**
+ * Images attached to a laboratory result: a photo of the analyser printout, a scanned report, a film or a slide.
+ * Each is encrypted like the result itself (AES-256-GCM, keyed to the ordering physician). Its SHA-256 is also
+ * written inside the result, whose hash is anchored on the ledger, so an image replaced later would be detected.
+ */
+export const labImages = pgTable(
+  "lab_images",
+  {
+    id: text("id").primaryKey(),
+    resultId: text("result_id").notNull().references(() => labResults.id),
+    position: integer("position").notNull(), // 1, 2, 3 ... in the order the technician attached them
+    fileName: text("file_name").notNull(),
+    mimeType: text("mime_type").notNull(), // image/jpeg | image/png
+    byteSize: integer("byte_size").notNull(),
+    sha256: text("sha256").notNull(),
+    payload: text("payload").notNull(), // AES-256-GCM ciphertext of the image bytes
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("lab_images_result_position").on(t.resultId, t.position)],
+);
 
 // Simple counters for the human-readable codes (PT-0001, LRQ-0001, HSP-APP-0001).
 export const counters = pgTable("counters", {

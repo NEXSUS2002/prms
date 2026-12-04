@@ -14,7 +14,8 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
-  const isStatic = url.pathname.startsWith("/assets/") || /\.(png|webmanifest|woff2?)$/.test(url.pathname);
+  // Never anything under /api/: a laboratory image, for example, is part of a health record.
+  const isStatic = !url.pathname.startsWith("/api/") && (url.pathname.startsWith("/assets/") || /\.(png|webmanifest|woff2?)$/.test(url.pathname));
   if (isStatic) {
     event.respondWith(
       caches.open(CACHE).then(async (cache) => {

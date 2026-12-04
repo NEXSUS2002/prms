@@ -74,7 +74,7 @@ export async function seedAll(opts: { log?: (m: string) => void; writeWalletFile
   }
 
   // ---- empty the database (the seed can be run again on a fresh contract)
-  await db.execute(sql`TRUNCATE TABLE lab_results, lab_requests, disputes, clinical_records, admissions, access_grants, patients,
+  await db.execute(sql`TRUNCATE TABLE lab_images, lab_results, lab_requests, disputes, clinical_records, admissions, access_grants, patients,
     staff_affiliations, departments, hospital_applications, hospitals, sessions, accounts, verifications, users, counters RESTART IDENTITY CASCADE`);
 
   // ---- accounts

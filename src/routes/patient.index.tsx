@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Timeline } from "~/components/Timeline";
-import { Banner } from "~/components/ui";
+import { Banner, Icon } from "~/components/ui";
 import { call } from "~/lib/call";
 import { age, fmtDate } from "~/lib/format";
 import { getMyTimeline, listAccess } from "~/server/api.functions";
@@ -29,6 +29,10 @@ function PatientTimeline() {
             <span className="mono">{p.code}</span> · {p.sex === "F" ? "Female" : "Male"}, {age(p.dateOfBirth)} · Blood group {p.bloodGroup ?? "not recorded"} · Genotype {p.genotype ?? "not recorded"}
           </p>
         </div>
+        <Link className="btn btn-secondary" to="/patient/record" search={{ hospital: "all" }}>
+          <Icon name="print" />
+          Download or print
+        </Link>
       </div>
       {access.pending.length ? (
         <Banner tone="warn" icon="key">

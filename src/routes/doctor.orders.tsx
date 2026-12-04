@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { parseResult } from "~/components/Timeline";
+import { LabResultBody } from "~/components/Timeline";
 import { Badge, Empty, Hash } from "~/components/ui";
 import { call } from "~/lib/call";
 import { fmtDateTime, until } from "~/lib/format";
@@ -21,7 +21,7 @@ function Orders() {
       <section className="card stack">
         {!orders.length ? <Empty>You have not ordered any investigation. Open a patient's record and choose Order investigations.</Empty> : null}
         {orders.map((o, i) => {
-          const res = parseResult(o.result);
+          const hasResult = Boolean(o.result || o.images.length);
           return (
             <div key={o.id}>
               {i ? <hr className="divider" style={{ marginBottom: 16 }} /> : null}
@@ -36,10 +36,9 @@ function Orders() {
                 </div>
                 {o.status === "FULFILLED" ? <Badge tone="chain">Result uploaded</Badge> : o.status === "EXPIRED" ? <Badge>Token expired</Badge> : <Badge tone="pending">Awaited · token ends {until(o.expiresAt)}</Badge>}
               </div>
-              {res ? (
+              {hasResult ? (
                 <div style={{ marginTop: 10 }}>
-                  <div className="result-text">{res.result}</div>
-                  {res.comment ? <p className="small" style={{ margin: "6px 0 0" }}>{res.comment}</p> : null}
+                  <LabResultBody raw={o.result} images={o.images} label={`${o.investigation} for ${o.patient}`} />
                   <div className="row" style={{ marginTop: 6 }}>
                     <span className="small muted">Uploaded {fmtDateTime(o.uploadedAt)}</span>
                     <Hash value={o.txHash} label="anchored" />

@@ -18,6 +18,7 @@ const PATHS: Record<string, string> = {
   check: "M5 12l5 5 9-10",
   warn: "M12 3l10 18H2zM12 10v5M12 18h.01",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+  print: "M7 9V3h10v6M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 14h10v7H7z",
 };
 
 export function Icon({ name }: { name: keyof typeof PATHS | string }) {

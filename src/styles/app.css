@@ -247,3 +247,58 @@ html, body { margin: 0; background: var(--color-bg); }
   /* long labels (a diagnosis name) wrap inside narrow side cards instead of overflowing */
   .kv .badge{white-space:normal}
 }
+
+@layer components {
+  /* ---- images attached to a laboratory result ---- */
+  .lab-images{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+  .lab-images > a{display:block;border:1px solid var(--color-border);border-radius:var(--radius-md);overflow:hidden;background:var(--color-surface-sunken)}
+  .lab-images img{display:block;width:132px;height:100px;object-fit:cover}
+  .lab-thumb{margin:0;width:132px;display:flex;flex-direction:column;gap:2px}
+  .lab-thumb img{border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-surface-sunken)}
+  .lab-thumb figcaption{display:flex;flex-direction:column;align-items:flex-start;font-size:12px;color:var(--color-text-muted);overflow-wrap:anywhere}
+  .lab-thumb .rm{min-height:32px;padding:0;text-align:left}
+
+  /* ---- the patient's record extract, laid out as a document for printing or saving as PDF ---- */
+  .doc{background:#fff;border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:40px;max-width:860px;width:100%;font-size:14px;line-height:1.5;color:var(--color-text)}
+  .doc p{margin:4px 0 0} .doc ul{margin:6px 0 0;padding-left:20px}
+  .doc-head{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap;border-bottom:2px solid var(--evergreen-900);padding-bottom:14px}
+  .doc-brand{font-family:var(--font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--color-text-muted)}
+  .doc-title{font-family:var(--font-serif);font-size:26px;font-weight:600;margin:4px 0 2px}
+  .doc-prepared{font-size:12px;color:var(--color-text-muted);text-align:right}
+  .doc-sec{margin-top:22px}
+  .doc-sec h3{font-size:15px;margin:0 0 8px;padding-bottom:4px;border-bottom:1px solid var(--color-border)}
+  .doc-kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:4px 16px;margin:0}
+  .doc-kv dt{color:var(--color-text-muted)} .doc-kv dd{margin:0}
+  .doc-entry{padding:10px 0 12px;border-bottom:1px solid var(--color-border)}
+  .doc-entry.disputed{border-left:3px solid var(--color-danger);padding-left:12px}
+  .doc-entry-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .doc-meta{font-size:12px;color:var(--color-text-muted)}
+  .doc-flag{font-weight:600;color:var(--color-danger)}
+  .doc-correction{margin-top:10px;padding:8px 12px;border:1px solid var(--color-border-strong);border-radius:var(--radius-md)}
+  .doc-result{white-space:pre-wrap;font-family:var(--font-mono);font-size:13px}
+  .doc-hash{font-size:11px;color:var(--color-text-muted);overflow-wrap:anywhere}
+  .doc-images{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}
+  .doc-images figure{margin:0;max-width:100%}
+  .doc-images img{display:block;max-width:100%;max-height:300px;border:1px solid var(--color-border)}
+  .doc-images figcaption{font-size:11px;color:var(--color-text-muted)}
+  .doc-foot{margin-top:24px;padding-top:10px;border-top:1px solid var(--color-border);font-size:11px;color:var(--color-text-muted);overflow-wrap:anywhere}
+  @container vp (max-width:900px){
+    .doc{padding:20px 16px}
+    .doc-kv{grid-template-columns:minmax(0,1fr);gap:0} .doc-kv dd{margin-bottom:8px}
+    .doc-prepared{text-align:left}
+  }
+}
+
+/* ---- printing: only the document reaches the paper (or the PDF). Outside the layer, so these rules always win. ---- */
+@media print {
+  @page { size: A4; margin: 16mm 14mm; }
+  html, body, .vp { background: #fff !important; min-height: 0 !important; }
+  .side, .top, .no-print, .content > .banner { display: none !important; }
+  .app { display: block !important; min-height: 0 !important; }
+  .content { padding: 0 !important; max-width: none !important; }
+  .doc { border: 0 !important; border-radius: 0 !important; padding: 0 !important; max-width: none !important; font-size: 11pt; }
+  .doc-kv { grid-template-columns: 150px minmax(0, 1fr) !important; }
+  .doc-entry, .doc-correction, .doc-images figure { break-inside: avoid; }
+  .doc-sec h3, .doc-entry-head { break-after: avoid; }
+  .doc-images img { max-height: 9cm; }
+}

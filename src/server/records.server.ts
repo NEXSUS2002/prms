@@ -1,6 +1,7 @@
 // The unified timeline (FR8), clinical entry with the Contraindication Engine (FR3),
 // the Immutable Addendum (FR4), nursing observations (FR7) and admissions.
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db, type DB } from "~/db/index.server";
 import {
   admissions, clinicalRecords, departments, disputes, hospitals, labRequests, labResults, patients, users,
@@ -11,10 +12,12 @@ import { diagnosisName, drugName, isDiagnosis, isDrug } from "~/lib/catalogue";
 import { type Actor, activeHere, assertVerified, requireRole } from "./actor.server";
 import { hexHash, idHash, relay } from "./chain.server";
 import { doctorCanRead } from "./consent.server";
+import { imageIndex, imagesByResult } from "./lab.server";
 import { badRequest, canonicalJson, decryptFor, forbidden, newId, notFound, sha256 } from "./util.server";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const GENESIS = "0".repeat(64);
+const orderingHospital = alias(hospitals, "ordering_hospital");
 
 async function loadPatient(patientId: string) {
   const [row] = await db
@@ -139,8 +142,8 @@ export async function getTimeline(actor: Actor, patientId: string) {
   const patient = await loadPatient(patientId);
   // The access check comes first and on its own: no clinical row is read until the contract has said yes.
   await assertCanRead(actor, patient);
-  // The three reads are independent, so they are sent together (one round trip to the database instead of three).
-  const [recs, labs, [admission]] = await Promise.all([
+  // The four reads are independent, so they are sent together (one round trip to the database instead of four).
+  const [recs, labs, [admission], imgs] = await Promise.all([
     db
       .select({ r: clinicalRecords, author: users.name, authorRole: users.role, hospital: hospitals.name, city: hospitals.city })
       .from(clinicalRecords)
@@ -149,10 +152,11 @@ export async function getTimeline(actor: Actor, patientId: string) {
       .where(eq(clinicalRecords.patientId, patientId))
       .orderBy(desc(clinicalRecords.timestamp)),
     db
-      .select({ q: labRequests, res: labResults, doctor: users.name, hospital: hospitals.name, department: departments.name })
+      .select({ q: labRequests, res: labResults, doctor: users.name, hospital: hospitals.name, department: departments.name, orderedFrom: orderingHospital.name })
       .from(labRequests)
       .innerJoin(users, eq(users.id, labRequests.orderingPhysicianId))
       .innerJoin(hospitals, eq(hospitals.id, labRequests.targetHospitalId))
+      .innerJoin(orderingHospital, eq(orderingHospital.id, labRequests.orderingHospitalId))
       .innerJoin(departments, eq(departments.id, labRequests.departmentId))
       .leftJoin(labResults, eq(labResults.requestId, labRequests.id))
       .where(eq(labRequests.patientId, patientId))
@@ -163,7 +167,9 @@ export async function getTimeline(actor: Actor, patientId: string) {
       .innerJoin(hospitals, eq(hospitals.id, admissions.hospitalId))
       .innerJoin(departments, eq(departments.id, admissions.departmentId))
       .where(and(eq(admissions.patientId, patientId), eq(admissions.status, "ADMITTED"))),
+    imageIndex(eq(labRequests.patientId, patientId)),
   ]);
+  const images = imagesByResult(imgs);
   const hospitalsSeen = new Map<string, string>();
   for (const r of recs) hospitalsSeen.set(r.r.hospitalId, r.hospital);
   return {
@@ -175,14 +181,16 @@ export async function getTimeline(actor: Actor, patientId: string) {
       medications: r.prescribedMedications.map((m) => ({ ...m, name: drugName(m.drug) })),
       notes: r.notes, vitals: r.vitals, status: r.status, contradictsRecordId: r.contradictsRecordId, txHash: r.txHash, recordHash: r.recordHash,
     })),
-    labs: labs.map(({ q, res, doctor, hospital, department }) => {
+    labs: labs.map(({ q, res, doctor, hospital, department, orderedFrom }) => {
       // A result is encrypted for the ordering physician: he or she, and the patient, can open it.
       const mayOpen = actor.role === "patient" || actor.userId === q.orderingPhysicianId;
       return {
-        id: q.id, code: q.code, investigation: q.investigation, department, hospital, orderedBy: doctor, orderedAt: iso(q.orderedAt)!,
+        id: q.id, code: q.code, investigation: q.investigation, department, hospital, hospitalId: q.targetHospitalId,
+        orderedBy: doctor, orderedFrom, orderingHospitalId: q.orderingHospitalId, orderedAt: iso(q.orderedAt)!,
         status: q.status === "FULFILLED" ? "FULFILLED" : q.expiresAt.getTime() <= Date.now() ? "EXPIRED" : "PENDING",
         uploadedAt: iso(res?.uploadedAt ?? null), txHash: res?.txHash ?? null,
         result: res && mayOpen ? safeDecrypt(q.orderingPhysicianId, res.resultPayload) : null,
+        images: res && mayOpen ? (images.get(res.id) ?? []) : [],
         sealed: Boolean(res) && !mayOpen,
       };
     }),

@@ -29,9 +29,11 @@ import { Route as NurseIndexRouteImport } from './routes/nurse.index'
 import { Route as PatientIndexRouteImport } from './routes/patient.index'
 import { Route as PatientAccessRouteImport } from './routes/patient.access'
 import { Route as PatientAuditRouteImport } from './routes/patient.audit'
+import { Route as PatientRecordRouteImport } from './routes/patient.record'
 import { Route as RegistrarIndexRouteImport } from './routes/registrar.index'
 import { Route as AdminStaffNewRouteImport } from './routes/admin.staff.new'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth.$'
+import { Route as ApiLabImagesImageIdRouteImport } from './routes/api/lab-images.$imageId'
 import { Route as ApiRecordsRecordIdRouteImport } from './routes/api/records.$recordId'
 import { Route as DoctorPatientsIndexRouteImport } from './routes/doctor.patients.index'
 import { Route as LabRequestsRequestIdRouteImport } from './routes/lab.requests.$requestId'
@@ -141,6 +143,11 @@ const PatientAuditRoute = PatientAuditRouteImport.update({
   path: '/audit',
   getParentRoute: () => PatientRoute,
 } as any)
+const PatientRecordRoute = PatientRecordRouteImport.update({
+  id: '/record',
+  path: '/record',
+  getParentRoute: () => PatientRoute,
+} as any)
 const RegistrarIndexRoute = RegistrarIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -154,6 +161,11 @@ const AdminStaffNewRoute = AdminStaffNewRouteImport.update({
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiLabImagesImageIdRoute = ApiLabImagesImageIdRouteImport.update({
+  id: '/api/lab-images/$imageId',
+  path: '/api/lab-images/$imageId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiRecordsRecordIdRoute = ApiRecordsRecordIdRouteImport.update({
@@ -217,6 +229,7 @@ export interface FileRoutesByFullPath {
   '/lab/history': typeof LabHistoryRoute
   '/patient/access': typeof PatientAccessRoute
   '/patient/audit': typeof PatientAuditRoute
+  '/patient/record': typeof PatientRecordRoute
   '/admin/': typeof AdminIndexRoute
   '/doctor/': typeof DoctorIndexRoute
   '/lab/': typeof LabIndexRoute
@@ -225,6 +238,7 @@ export interface FileRoutesByFullPath {
   '/registrar/': typeof RegistrarIndexRoute
   '/admin/staff/new': typeof AdminStaffNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/lab-images/$imageId': typeof ApiLabImagesImageIdRoute
   '/api/records/$recordId': typeof ApiRecordsRecordIdRoute
   '/lab/requests/$requestId': typeof LabRequestsRequestIdRoute
   '/nurse/patients/$patientId': typeof NursePatientsPatientIdRoute
@@ -244,6 +258,7 @@ export interface FileRoutesByTo {
   '/lab/history': typeof LabHistoryRoute
   '/patient/access': typeof PatientAccessRoute
   '/patient/audit': typeof PatientAuditRoute
+  '/patient/record': typeof PatientRecordRoute
   '/admin': typeof AdminIndexRoute
   '/doctor': typeof DoctorIndexRoute
   '/lab': typeof LabIndexRoute
@@ -252,6 +267,7 @@ export interface FileRoutesByTo {
   '/registrar': typeof RegistrarIndexRoute
   '/admin/staff/new': typeof AdminStaffNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/lab-images/$imageId': typeof ApiLabImagesImageIdRoute
   '/api/records/$recordId': typeof ApiRecordsRecordIdRoute
   '/lab/requests/$requestId': typeof LabRequestsRequestIdRoute
   '/nurse/patients/$patientId': typeof NursePatientsPatientIdRoute
@@ -278,6 +294,7 @@ export interface FileRoutesById {
   '/lab/history': typeof LabHistoryRoute
   '/patient/access': typeof PatientAccessRoute
   '/patient/audit': typeof PatientAuditRoute
+  '/patient/record': typeof PatientRecordRoute
   '/admin/': typeof AdminIndexRoute
   '/doctor/': typeof DoctorIndexRoute
   '/lab/': typeof LabIndexRoute
@@ -286,6 +303,7 @@ export interface FileRoutesById {
   '/registrar/': typeof RegistrarIndexRoute
   '/admin/staff/new': typeof AdminStaffNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/lab-images/$imageId': typeof ApiLabImagesImageIdRoute
   '/api/records/$recordId': typeof ApiRecordsRecordIdRoute
   '/lab/requests/$requestId': typeof LabRequestsRequestIdRoute
   '/nurse/patients/$patientId': typeof NursePatientsPatientIdRoute
@@ -313,6 +331,7 @@ export interface FileRouteTypes {
     | '/lab/history'
     | '/patient/access'
     | '/patient/audit'
+    | '/patient/record'
     | '/admin/'
     | '/doctor/'
     | '/lab/'
@@ -321,6 +340,7 @@ export interface FileRouteTypes {
     | '/registrar/'
     | '/admin/staff/new'
     | '/api/auth/$'
+    | '/api/lab-images/$imageId'
     | '/api/records/$recordId'
     | '/lab/requests/$requestId'
     | '/nurse/patients/$patientId'
@@ -340,6 +360,7 @@ export interface FileRouteTypes {
     | '/lab/history'
     | '/patient/access'
     | '/patient/audit'
+    | '/patient/record'
     | '/admin'
     | '/doctor'
     | '/lab'
@@ -348,6 +369,7 @@ export interface FileRouteTypes {
     | '/registrar'
     | '/admin/staff/new'
     | '/api/auth/$'
+    | '/api/lab-images/$imageId'
     | '/api/records/$recordId'
     | '/lab/requests/$requestId'
     | '/nurse/patients/$patientId'
@@ -373,6 +395,7 @@ export interface FileRouteTypes {
     | '/lab/history'
     | '/patient/access'
     | '/patient/audit'
+    | '/patient/record'
     | '/admin/'
     | '/doctor/'
     | '/lab/'
@@ -381,6 +404,7 @@ export interface FileRouteTypes {
     | '/registrar/'
     | '/admin/staff/new'
     | '/api/auth/$'
+    | '/api/lab-images/$imageId'
     | '/api/records/$recordId'
     | '/lab/requests/$requestId'
     | '/nurse/patients/$patientId'
@@ -403,6 +427,7 @@ export interface RootRouteChildren {
   RegistrarRoute: typeof RegistrarRouteWithChildren
   WalletRoute: typeof WalletRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiLabImagesImageIdRoute: typeof ApiLabImagesImageIdRoute
   ApiRecordsRecordIdRoute: typeof ApiRecordsRecordIdRoute
 }
 
@@ -548,6 +573,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PatientAuditRouteImport
       parentRoute: typeof PatientRoute
     }
+    '/patient/record': {
+      id: '/patient/record'
+      path: '/record'
+      fullPath: '/patient/record'
+      preLoaderRoute: typeof PatientRecordRouteImport
+      parentRoute: typeof PatientRoute
+    }
     '/registrar/': {
       id: '/registrar/'
       path: '/'
@@ -567,6 +599,13 @@ declare module '@tanstack/react-router' {
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/lab-images/$imageId': {
+      id: '/api/lab-images/$imageId'
+      path: '/api/lab-images/$imageId'
+      fullPath: '/api/lab-images/$imageId'
+      preLoaderRoute: typeof ApiLabImagesImageIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/records/$recordId': {
@@ -695,12 +734,14 @@ const NurseRouteWithChildren = NurseRoute._addFileChildren(NurseRouteChildren)
 interface PatientRouteChildren {
   PatientAccessRoute: typeof PatientAccessRoute
   PatientAuditRoute: typeof PatientAuditRoute
+  PatientRecordRoute: typeof PatientRecordRoute
   PatientIndexRoute: typeof PatientIndexRoute
 }
 
 const PatientRouteChildren: PatientRouteChildren = {
   PatientAccessRoute: PatientAccessRoute,
   PatientAuditRoute: PatientAuditRoute,
+  PatientRecordRoute: PatientRecordRoute,
   PatientIndexRoute: PatientIndexRoute,
 }
 
@@ -731,6 +772,7 @@ const rootRouteChildren: RootRouteChildren = {
   RegistrarRoute: RegistrarRouteWithChildren,
   WalletRoute: WalletRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiLabImagesImageIdRoute: ApiLabImagesImageIdRoute,
   ApiRecordsRecordIdRoute: ApiRecordsRecordIdRoute,
 }
 export const routeTree = rootRouteImport

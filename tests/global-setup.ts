@@ -15,7 +15,11 @@ async function rpcUp(url: string) {
 export async function setup() {
   const url = "http://127.0.0.1:8546";
   const windows = process.platform === "win32";
-  node = spawn("npx", ["hardhat", "node", "--port", "8546"], { stdio: "ignore", detached: !windows, shell: windows });
+  // On Windows npx is a .cmd script, which only a shell can start. A shell is given the whole command as one string:
+  // arguments passed separately to a shell are not escaped, and Node 24 warns about that (DEP0190).
+  node = windows
+    ? spawn("npx hardhat node --port 8546", { stdio: "ignore", shell: true })
+    : spawn("npx", ["hardhat", "node", "--port", "8546"], { stdio: "ignore", detached: true });
   for (let i = 0; i < 120; i++) {
     if (await rpcUp(url)) return;
     await new Promise((r) => setTimeout(r, 500));
