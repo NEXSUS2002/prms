@@ -1,7 +1,7 @@
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { AuthLayout } from "~/components/AuthArt";
-import { ErrorBanner } from "~/components/ui";
+import { ErrorBanner, PasswordInput } from "~/components/ui";
 import { authClient } from "~/lib/auth-client";
 import { landingFor } from "~/lib/guard";
 
@@ -60,7 +60,7 @@ function SignIn() {
         </div>
         <div className="field">
           <label htmlFor="password">Password</label>
-          <input className="input" id="password" name="password" type="password" autoComplete="current-password" required />
+          <PasswordInput id="password" name="password" autoComplete="current-password" required />
         </div>
         <button className="btn btn-primary btn-block" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}

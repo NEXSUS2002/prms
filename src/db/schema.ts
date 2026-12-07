@@ -15,6 +15,9 @@ export const users = pgTable("users", {
   role: text("role").notNull().default("patient"), // patient | doctor | nurse | lab_technician | hospital_admin | registrar
   medicalLicenseNo: text("medical_license_no"),
   publicKey: text("public_key"), // wallet address, lower case
+  // Set when an administrator chose the password (a practitioner added to the staff register). Until the user replaces
+  // it, the server refuses every call except reading the session and changing the password.
+  mustChangePassword: boolean("must_change_password").notNull().default(false),
 });
 
 export const sessions = pgTable("sessions", {

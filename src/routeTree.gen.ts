@@ -14,6 +14,7 @@ import { Route as AdminRouteImport } from './routes/admin'
 import { Route as DoctorRouteImport } from './routes/doctor'
 import { Route as LabRouteImport } from './routes/lab'
 import { Route as NurseRouteImport } from './routes/nurse'
+import { Route as PasswordRouteImport } from './routes/password'
 import { Route as PatientRouteImport } from './routes/patient'
 import { Route as RegisterRouteImport } from './routes/register'
 import { Route as RegisterHospitalRouteImport } from './routes/register-hospital'
@@ -66,6 +67,11 @@ const LabRoute = LabRouteImport.update({
 const NurseRoute = NurseRouteImport.update({
   id: '/nurse',
   path: '/nurse',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PasswordRoute = PasswordRouteImport.update({
+  id: '/password',
+  path: '/password',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PatientRoute = PatientRouteImport.update({
@@ -219,6 +225,7 @@ export interface FileRoutesByFullPath {
   '/doctor': typeof DoctorRouteWithChildren
   '/lab': typeof LabRouteWithChildren
   '/nurse': typeof NurseRouteWithChildren
+  '/password': typeof PasswordRoute
   '/patient': typeof PatientRouteWithChildren
   '/register': typeof RegisterRoute
   '/register-hospital': typeof RegisterHospitalRoute
@@ -250,6 +257,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/password': typeof PasswordRoute
   '/register': typeof RegisterRoute
   '/register-hospital': typeof RegisterHospitalRoute
   '/wallet': typeof WalletRoute
@@ -284,6 +292,7 @@ export interface FileRoutesById {
   '/doctor': typeof DoctorRouteWithChildren
   '/lab': typeof LabRouteWithChildren
   '/nurse': typeof NurseRouteWithChildren
+  '/password': typeof PasswordRoute
   '/patient': typeof PatientRouteWithChildren
   '/register': typeof RegisterRoute
   '/register-hospital': typeof RegisterHospitalRoute
@@ -321,6 +330,7 @@ export interface FileRouteTypes {
     | '/doctor'
     | '/lab'
     | '/nurse'
+    | '/password'
     | '/patient'
     | '/register'
     | '/register-hospital'
@@ -352,6 +362,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/password'
     | '/register'
     | '/register-hospital'
     | '/wallet'
@@ -385,6 +396,7 @@ export interface FileRouteTypes {
     | '/doctor'
     | '/lab'
     | '/nurse'
+    | '/password'
     | '/patient'
     | '/register'
     | '/register-hospital'
@@ -421,6 +433,7 @@ export interface RootRouteChildren {
   DoctorRoute: typeof DoctorRouteWithChildren
   LabRoute: typeof LabRouteWithChildren
   NurseRoute: typeof NurseRouteWithChildren
+  PasswordRoute: typeof PasswordRoute
   PatientRoute: typeof PatientRouteWithChildren
   RegisterRoute: typeof RegisterRoute
   RegisterHospitalRoute: typeof RegisterHospitalRoute
@@ -466,6 +479,13 @@ declare module '@tanstack/react-router' {
       path: '/nurse'
       fullPath: '/nurse'
       preLoaderRoute: typeof NurseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/password': {
+      id: '/password'
+      path: '/password'
+      fullPath: '/password'
+      preLoaderRoute: typeof PasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/patient': {
@@ -766,6 +786,7 @@ const rootRouteChildren: RootRouteChildren = {
   DoctorRoute: DoctorRouteWithChildren,
   LabRoute: LabRouteWithChildren,
   NurseRoute: NurseRouteWithChildren,
+  PasswordRoute: PasswordRoute,
   PatientRoute: PatientRouteWithChildren,
   RegisterRoute: RegisterRoute,
   RegisterHospitalRoute: RegisterHospitalRoute,

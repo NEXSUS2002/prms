@@ -1,17 +1,20 @@
 /* PRMS styles: Tailwind CSS v4 with the project's design tokens and component classes. */
 @import "tailwindcss";
+@import "@fontsource/poppins/400.css";
+@import "@fontsource/poppins/500.css";
+@import "@fontsource/poppins/600.css";
+/* Poppins has no ọ or ẹ (U+1EA0 to U+1EF1), which Yoruba names use. IBM Plex Sans is next in the font stack, so the
+   browser takes only those letters from it, and downloads its files only when such a letter is on the page. */
 @import "@fontsource/ibm-plex-sans/400.css";
 @import "@fontsource/ibm-plex-sans/500.css";
 @import "@fontsource/ibm-plex-sans/600.css";
-@import "@fontsource/ibm-plex-serif/500.css";
-@import "@fontsource/ibm-plex-serif/600.css";
+/* Monospace only for machine values: hashes, wallet addresses, laboratory printouts. */
 @import "@fontsource/ibm-plex-mono/400.css";
 @import "@fontsource/ibm-plex-mono/500.css";
 
 /* Design tokens exposed to Tailwind, so utilities such as bg-evergreen-700 or text-oxblood-700 exist. */
 @theme {
-  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
-  --font-serif: "IBM Plex Serif", Georgia, serif;
+  --font-sans: "Poppins", "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
   --color-evergreen-900: #0A3D33; --color-evergreen-700: #0F5B4C; --color-evergreen-600: #14705E;
   --color-evergreen-200: #B9DCD2; --color-evergreen-100: #DCEDE8; --color-evergreen-50: #EEF6F3;
@@ -39,8 +42,9 @@
   --color-danger:var(--oxblood-700); --color-danger-strong:var(--oxblood-800); --color-danger-soft:var(--oxblood-100);
   --color-chain:var(--indigo-700); --color-chain-soft:var(--indigo-100);
   /* ---- type ---- */
-  --font-sans:'IBM Plex Sans',system-ui,sans-serif; --font-serif:'IBM Plex Serif',Georgia,serif; --font-mono:'IBM Plex Mono',ui-monospace,monospace;
-  --text-xs:12px; --text-sm:13px; --text-md:15px; --text-lg:18px; --text-xl:24px; --text-2xl:32px;
+  --font-sans:'Poppins','IBM Plex Sans',system-ui,sans-serif; --font-mono:'IBM Plex Mono',ui-monospace,monospace;
+  /* Poppins is wide and tall for its size, so the scale is a step smaller than it was with IBM Plex Sans. */
+  --text-xs:12px; --text-sm:13px; --text-md:14px; --text-lg:17px; --text-xl:22px; --text-2xl:28px;
   /* ---- space, radius, elevation ---- */
   --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px; --space-6:32px; --space-7:48px;
   --radius-sm:4px; --radius-md:8px; --radius-lg:12px;
@@ -57,31 +61,34 @@ html, body { margin: 0; background: var(--color-bg); }
 /* ---- app shell ---- */
 .app{position:relative;display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh}
 .side{background:var(--evergreen-900);color:var(--evergreen-100);padding:24px 16px;display:flex;flex-direction:column;gap:24px;position:sticky;top:0;height:100vh}
-.brand{display:flex;align-items:center;gap:10px;font-family:var(--font-serif);font-size:20px;font-weight:600;color:#fff}
+.brand{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:600;letter-spacing:-.01em;color:#fff}
 .brand-mark{width:28px;height:28px;border-radius:6px;background:#fff;color:var(--evergreen-900);display:grid;place-items:center}
 .nav{display:flex;flex-direction:column;gap:4px}
 .nav a{display:flex;align-items:center;gap:12px;min-height:44px;padding:10px 12px;border-radius:var(--radius-md);color:var(--evergreen-100);text-decoration:none;font-size:14px;font-weight:500}
 .nav a:hover{background:rgba(255,255,255,.08)}
 .nav a[aria-current="page"]{background:rgba(255,255,255,.14);color:#fff}
 .side-foot{margin-top:auto;border-top:1px solid rgba(255,255,255,.16);padding-top:16px;font-size:13px;display:flex;flex-direction:column;gap:2px}
+.side-foot a,.side-foot button{color:inherit;background:none;border:0;padding:0;margin-top:6px;text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:3px;font:inherit}
+.side-foot a:hover,.side-foot button:hover{color:#fff}
 .side-foot b{color:#fff;font-weight:600}
-.role{font-family:var(--font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--evergreen-200)}
+.role{font-size:12px;color:var(--evergreen-200)}
 .main{display:flex;flex-direction:column;min-width:0}
 .top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:14px 32px;background:var(--color-surface);border-bottom:1px solid var(--color-border)}
 .top .brand{display:none;color:var(--evergreen-900)}
 .top .brand-mark{background:var(--evergreen-900);color:#fff}
 .crumb{font-size:13px;color:var(--color-text-muted)}
-.wallet{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:4px 12px;border:1px solid var(--color-border-strong);border-radius:999px;font-family:var(--font-mono);font-size:12px;background:var(--color-surface);color:var(--color-text)}
+.wallet{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:4px 12px;border:1px solid var(--color-border-strong);border-radius:999px;font-family:var(--font-sans);font-size:13px;background:var(--color-surface);color:var(--color-text)}
+.wallet .addr{font-family:var(--font-mono);font-size:12px;color:var(--color-text-muted)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--evergreen-600);flex:none}
 .dot.warn{background:var(--brass-700)} .dot.danger{background:var(--oxblood-700)}
 .content{padding:32px;display:flex;flex-direction:column;gap:24px;width:100%;max-width:1200px}
 
 /* ---- type ---- */
-.h1{font-family:var(--font-serif);font-size:var(--text-2xl);line-height:1.2;font-weight:600;margin:0}
+.h1{font-size:var(--text-2xl);line-height:1.25;font-weight:600;letter-spacing:-.015em;margin:0}
 .h2{font-size:var(--text-lg);line-height:1.3;font-weight:600;margin:0}
 .h3{font-size:var(--text-md);font-weight:600;margin:0}
 .lede{color:var(--color-text-muted);margin:6px 0 0;max-width:68ch}
-.eyebrow{font-family:var(--font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--color-text-muted)}
+.eyebrow{font-size:13px;font-weight:500;color:var(--color-primary)}
 .muted{color:var(--color-text-muted)} .small{font-size:var(--text-sm)} .mono{font-family:var(--font-mono)}
 .link{color:var(--color-primary);font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .link:hover{color:var(--color-primary-hover)}
@@ -103,7 +110,7 @@ html, body { margin: 0; background: var(--color-bg); }
 .divider{height:1px;background:var(--color-border);border:0;margin:0}
 
 /* ---- buttons ---- */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:var(--radius-md);border:1px solid transparent;font-family:var(--font-sans);font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:var(--radius-md);border:1px solid transparent;font-family:var(--font-sans);font-size:14px;font-weight:500;cursor:pointer;text-decoration:none;white-space:nowrap}
 .btn-primary{background:var(--color-primary);color:#fff} .btn-primary:hover{background:var(--color-primary-hover)}
 .btn-secondary{background:var(--color-surface);border-color:var(--color-border-strong);color:var(--color-text)} .btn-secondary:hover{background:var(--color-surface-sunken)}
 .btn-danger{background:var(--color-danger);color:#fff} .btn-danger:hover{background:var(--color-danger-strong)}
@@ -113,7 +120,7 @@ html, body { margin: 0; background: var(--color-bg); }
 .btn[disabled]{background:var(--ink-200);color:var(--ink-600);cursor:not-allowed}
 
 /* ---- badges, chips ---- */
-.badge{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:var(--radius-sm);border:1px solid;font-family:var(--font-mono);font-size:11px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid;font-size:12px;font-weight:500;line-height:1.6;white-space:nowrap}
 .b-active{color:var(--evergreen-700);background:var(--evergreen-50);border-color:var(--evergreen-200)}
 .b-pending{color:var(--brass-700);background:var(--brass-100);border-color:var(--brass-200)}
 .b-danger{color:var(--oxblood-700);background:var(--oxblood-100);border-color:var(--oxblood-200)}
@@ -124,12 +131,18 @@ html, body { margin: 0; background: var(--color-bg); }
 
 /* ---- forms ---- */
 .field{display:flex;flex-direction:column;gap:6px;min-width:0}
-.field label,.label{font-size:13px;font-weight:600}
+.field label,.label{font-size:13px;font-weight:500}
 .hint{font-size:12px;color:var(--color-text-muted)}
-.input,.select,.textarea{width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--color-border-strong);border-radius:var(--radius-md);background:var(--color-surface);font-family:var(--font-sans);font-size:15px;color:var(--color-text)}
+.input,.select,.textarea{width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--color-border-strong);border-radius:var(--radius-md);background:var(--color-surface);font-family:var(--font-sans);font-size:14px;color:var(--color-text)}
 .textarea{min-height:104px;resize:vertical}
 .input:focus,.select:focus,.textarea:focus{outline:2px solid var(--color-primary);outline-offset:1px}
 .input.err{border-color:var(--color-danger)}
+.pw{position:relative}
+.pw .input{padding-right:48px}
+.pw .input::-ms-reveal,.pw .input::-ms-clear{display:none} /* Edge's own reveal button would duplicate ours */
+.pw-toggle{position:absolute;top:2px;right:2px;bottom:2px;width:44px;display:grid;place-items:center;border:0;border-radius:var(--radius-md);background:transparent;color:var(--color-text-muted);cursor:pointer}
+.pw-toggle:hover{color:var(--color-text)}
+.pw-toggle:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px}
 .check{display:flex;gap:10px;align-items:flex-start;font-size:14px;min-height:44px;padding:10px 12px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-surface)}
 .check input{width:18px;height:18px;margin-top:2px;accent-color:var(--evergreen-700)}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--evergreen-50);border:1px solid var(--evergreen-200);font-size:13px}
@@ -144,13 +157,13 @@ html, body { margin: 0; background: var(--color-bg); }
 /* ---- tables ---- */
 .table-wrap{overflow-x:auto}
 .table{width:100%;border-collapse:collapse;font-size:14px}
-.table th{text-align:left;padding:10px 12px;border-bottom:1px solid var(--color-border-strong);font-family:var(--font-mono);font-size:11px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--color-text-muted);white-space:nowrap}
+.table th{text-align:left;padding:10px 12px;border-bottom:1px solid var(--color-border-strong);font-size:12px;font-weight:600;color:var(--color-text-muted);white-space:nowrap}
 .table td{padding:14px 12px;border-bottom:1px solid var(--color-border);vertical-align:middle}
 .table tr:last-child td{border-bottom:0}
 
 /* ---- list rows (data-driven lists) ---- */
 .lhead,.lrow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.1fr) minmax(0,1.5fr) minmax(0,1.3fr) minmax(0,1.1fr) 104px;gap:12px;align-items:center;padding:12px}
-.lhead{border-bottom:1px solid var(--color-border-strong);font-family:var(--font-mono);font-size:11px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--color-text-muted)}
+.lhead{border-bottom:1px solid var(--color-border-strong);font-size:12px;font-weight:600;color:var(--color-text-muted)}
 .lrow{border-bottom:1px solid var(--color-border);font-size:14px}
 .lrow:last-child{border-bottom:0}
 
@@ -184,16 +197,24 @@ html, body { margin: 0; background: var(--color-bg); }
 .kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 16px;font-size:14px;margin:0}
 .kv dt{color:var(--color-text-muted)} .kv dd{margin:0}
 .stat{display:flex;flex-direction:column;gap:2px}
-.stat b{font-family:var(--font-mono);font-size:28px;font-weight:500;line-height:1.1}
+.stat b{font-size:28px;font-weight:600;line-height:1.15}
 .stat span{font-size:13px;color:var(--color-text-muted)}
 .vital{border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px;background:var(--color-surface)}
-.vital b{display:block;font-family:var(--font-mono);font-size:20px;font-weight:500}
+.vital b{display:block;font-size:20px;font-weight:600}
 .vital span{font-size:12px;color:var(--color-text-muted)}
 
 /* ---- auth ---- */
 .auth{min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-.auth-art{background:var(--evergreen-900);color:var(--evergreen-100);padding:48px;display:flex;flex-direction:column;justify-content:space-between;gap:32px}
-.auth-art .big{font-family:var(--font-serif);font-size:40px;line-height:1.15;font-weight:500;color:#fff;margin:0;max-width:14ch}
+.auth-art{position:relative;isolation:isolate;background:var(--evergreen-900) url("/auth-bg.jpg") center/cover no-repeat;color:rgba(255,255,255,.86);padding:48px;display:flex;flex-direction:column;justify-content:space-between;gap:32px}
+/* The tint keeps white text readable on any part of the photograph: darker at the top (logo) and bottom (small text). */
+.auth-art::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(10,61,51,.84) 0%,rgba(10,61,51,.7) 45%,rgba(7,43,36,.93) 100%)}
+.auth-art .big{font-size:36px;line-height:1.2;font-weight:600;letter-spacing:-.015em;color:#fff;margin:0;max-width:15ch}
+.auth-points{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:14px}
+.auth-points li{display:flex;gap:12px;align-items:flex-start}
+.auth-points .i{width:18px;height:18px;margin-top:3px;color:var(--evergreen-200)}
+.auth-points b{color:#fff;font-weight:600}
+.auth-credit{margin:0;font-size:11px;line-height:1.5;color:rgba(255,255,255,.66)}
+.auth-credit a{color:inherit}
 .auth-form{width:100%;max-width:520px;margin:0 auto;padding:48px;display:flex;flex-direction:column;justify-content:center;gap:24px}
 
 /* ---- narrow containers: tablet portrait and phone ---- */
@@ -221,9 +242,9 @@ html, body { margin: 0; background: var(--color-bg); }
   .t-stack tr{display:block;padding:12px 0;border-bottom:1px solid var(--color-border)}
   .t-stack tr:last-child{border-bottom:0}
   .t-stack td{display:flex;justify-content:space-between;align-items:center;gap:16px;border:0;padding:4px 0;text-align:right}
-  .t-stack td::before{content:attr(data-l);font-family:var(--font-mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--color-text-muted);text-align:left}
+  .t-stack td::before{content:attr(data-l);font-size:12px;font-weight:600;color:var(--color-text-muted);text-align:left}
   .auth{grid-template-columns:minmax(0,1fr);min-height:100vh}
-  .auth-art{padding:24px 16px;gap:16px} .auth-art .big{font-size:26px;max-width:none} .auth-art .extra{display:none}
+  .auth-art{padding:24px 16px;gap:16px} .auth-art .big{font-size:24px;max-width:none} .auth-art .extra{display:none}
   .auth-form{padding:24px 16px;justify-content:flex-start}
 }
 @container vp (max-width:520px){
@@ -262,8 +283,8 @@ html, body { margin: 0; background: var(--color-bg); }
   .doc{background:#fff;border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:40px;max-width:860px;width:100%;font-size:14px;line-height:1.5;color:var(--color-text)}
   .doc p{margin:4px 0 0} .doc ul{margin:6px 0 0;padding-left:20px}
   .doc-head{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap;border-bottom:2px solid var(--evergreen-900);padding-bottom:14px}
-  .doc-brand{font-family:var(--font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--color-text-muted)}
-  .doc-title{font-family:var(--font-serif);font-size:26px;font-weight:600;margin:4px 0 2px}
+  .doc-brand{font-size:12px;font-weight:500;color:var(--color-text-muted)}
+  .doc-title{font-size:24px;font-weight:600;letter-spacing:-.01em;margin:4px 0 2px}
   .doc-prepared{font-size:12px;color:var(--color-text-muted);text-align:right}
   .doc-sec{margin-top:22px}
   .doc-sec h3{font-size:15px;margin:0 0 8px;padding-bottom:4px;border-bottom:1px solid var(--color-border)}

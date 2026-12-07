@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useState } from "react";
+import { type InputHTMLAttributes, type ReactNode, useCallback, useState } from "react";
 import { messageOf } from "~/lib/call";
 import { shortHash } from "~/lib/format";
 import { useSession } from "./session";
@@ -19,6 +19,8 @@ const PATHS: Record<string, string> = {
   warn: "M12 3l10 18H2zM12 10v5M12 18h.01",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
   print: "M7 9V3h10v6M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 14h10v7H7z",
+  eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  "eye-off": "M3 3l18 18M10.6 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2",
 };
 
 export function Icon({ name }: { name: keyof typeof PATHS | string }) {
@@ -26,6 +28,23 @@ export function Icon({ name }: { name: keyof typeof PATHS | string }) {
     <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
       <path d={PATHS[name] ?? PATHS.plus} />
     </svg>
+  );
+}
+
+/**
+ * A password field with an eye button that shows or hides what was typed. It takes the same props as an <input>,
+ * so it works both in forms read with FormData (sign-in) and in controlled forms (sign-up).
+ */
+export function PasswordInput({ className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const [shown, setShown] = useState(false);
+  const label = shown ? "Hide password" : "Show password";
+  return (
+    <div className="pw">
+      <input {...props} className={className ? `input ${className}` : "input"} type={shown ? "text" : "password"} />
+      <button type="button" className="pw-toggle" onClick={() => setShown((s) => !s)} aria-label={label} aria-pressed={shown} title={label}>
+        <Icon name={shown ? "eye-off" : "eye"} />
+      </button>
+    </div>
   );
 }
 

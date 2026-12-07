@@ -25,6 +25,8 @@ export async function createUserWithPassword(
     role: string;
     licenseNo?: string | null;
     wallet?: string | null;
+    /** true when someone other than the user chose the password */
+    mustChangePassword?: boolean;
   },
   exec: Exec = db,
 ) {
@@ -37,6 +39,7 @@ export async function createUserWithPassword(
     role: input.role,
     medicalLicenseNo: input.licenseNo ?? null,
     publicKey: input.wallet ? lower(input.wallet) : null,
+    mustChangePassword: input.mustChangePassword ?? false,
   });
   await exec.insert(accounts).values({ id: newId("acc"), accountId: id, providerId: "credential", userId: id, password: input.passwordHash });
   return id;
@@ -277,10 +280,11 @@ export async function addStaff(actor: Actor, input: StaffInput) {
     if (dup) throw badRequest("That practitioner is already on your staff register.");
     userId = existing.id;
   } else {
-    if ((input.password ?? "").length < 8) throw badRequest("Set an initial password of at least 8 characters.");
+    if ((input.password ?? "").length < 8) throw badRequest("Set a temporary password of at least 8 characters.");
     const [walletTaken] = await db.select({ id: users.id }).from(users).where(eq(users.publicKey, wallet));
     if (walletTaken) throw badRequest("That wallet address is already bound to another account.");
-    userId = await createUserWithPassword({ name: input.name.trim(), email, passwordHash: await hashPassword(input.password), role: input.role, licenseNo: input.licenseNo.trim(), wallet });
+    // The administrator knows this password, so the practitioner must replace it at the first sign-in.
+    userId = await createUserWithPassword({ name: input.name.trim(), email, passwordHash: await hashPassword(input.password), role: input.role, licenseNo: input.licenseNo.trim(), wallet, mustChangePassword: true });
   }
   const affiliationId = newId("aff");
   await db.insert(staffAffiliations).values({ id: affiliationId, userId, hospitalId, departmentId: dept.id, position: input.position?.trim() || null });

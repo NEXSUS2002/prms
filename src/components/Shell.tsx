@@ -157,7 +157,10 @@ export function Shell({ nav }: { nav: NavItem[] }) {
             </span>
             <b>{me.user.name}</b>
             <span>{where}</span>
-            <button type="button" onClick={signOut} style={{ color: "inherit", marginTop: 8, background: "none", border: 0, padding: 0, textAlign: "left", cursor: "pointer", textDecoration: "underline", font: "inherit" }}>
+            <Link to="/password" style={{ marginTop: 10 }}>
+              Change password
+            </Link>
+            <button type="button" onClick={signOut}>
               Sign out
             </button>
           </div>
@@ -172,6 +175,9 @@ export function Shell({ nav }: { nav: NavItem[] }) {
             <div className="row">
               <HospitalSwitcher />
               <WalletPill />
+              <Link className="btn btn-ghost hide-lg" to="/password" style={{ minHeight: 32, padding: "0 10px" }}>
+                Password
+              </Link>
               <button type="button" className="btn btn-ghost hide-lg" onClick={signOut} style={{ minHeight: 32, padding: "0 10px" }}>
                 Sign out
               </button>

@@ -10,7 +10,9 @@ import * as t from "~/db/schema";
 import { diagnosisName } from "~/lib/catalogue";
 import { checkContraindications } from "~/lib/engine";
 import { extractHospitals, recordExtract } from "~/lib/extract";
-import { loadActor, type Actor } from "~/server/actor.server";
+import { auth } from "~/lib/auth.server";
+import * as account from "~/server/account.server";
+import { loadActor, requirePasswordChanged, type Actor } from "~/server/actor.server";
 import { accountAt, chain, contractAddress, idHash, read } from "~/server/chain.server";
 import * as consent from "~/server/consent.server";
 import { deployContract } from "~/server/deploy.server";
@@ -607,5 +609,55 @@ describe("configuration", () => {
         else process.env[k] = v;
       }
     }
+  });
+});
+
+describe("accounts: self-registration and passwords", () => {
+  it("a new patient signs up through Better Auth and completes a profile that the server checks", async () => {
+    const res = await auth.api.signUpEmail({ body: { name: "Kunle Adeyemi", email: "kunle.new@prms.test", password: "Kunle@Test2026" } });
+    const [row] = await db.select().from(t.users).where(eq(t.users.id, res.user.id));
+    expect(row.role).toBe("patient");
+    expect(row.mustChangePassword).toBe(false);
+    const me = await actor(res.user.id);
+    expect(me.patientId).toBeNull();
+    await refuses(account.completePatientProfile(me, { dateOfBirth: "2999-01-01", sex: "M" }), 400);
+    await refuses(account.completePatientProfile(me, { dateOfBirth: "1990-05-14", sex: "M", bloodGroup: "Z+" }), 400); // not on the form's list
+    await refuses(account.completePatientProfile(me, { dateOfBirth: "1990-05-14", sex: "M", genotype: "XY" }), 400);
+    const done = await account.completePatientProfile(me, { dateOfBirth: "1990-05-14", sex: "M", bloodGroup: "O+", genotype: "AS" });
+    expect(done.code).toMatch(/^PT-\d{4}$/);
+    expect((await actor(res.user.id)).patientId).toBe(done.patientId);
+  });
+  it("a public sign-up cannot choose its role, reuse an email or use a short password", async () => {
+    // Someone adds role: "doctor" to the sign-up request by hand: the account is still a patient's.
+    await auth.api.signUpEmail({ body: { name: "Fake Doctor", email: "fake.doctor@prms.test", password: "Fake@Doctor2026", role: "doctor" } as never }).catch(() => undefined);
+    const [forged] = await db.select().from(t.users).where(eq(t.users.email, "fake.doctor@prms.test"));
+    expect(forged?.role ?? "patient").toBe("patient");
+    await expect(auth.api.signUpEmail({ body: { name: "Someone Else", email: "kunle.new@prms.test", password: "Another@2026" } })).rejects.toThrow();
+    await expect(auth.api.signUpEmail({ body: { name: "Short Password", email: "short.pw@prms.test", password: "abc1234" } })).rejects.toThrow();
+  });
+  it("a practitioner added by an administrator must replace the temporary password before anything else", async () => {
+    const res = await registry.addStaff(await actor(ADMIN_A), { name: "Dr Bisi Ogun", email: "b.ogun@prms.test", password: "Temp@Pass2026", role: "doctor", departmentId: "dep_a_paediatrics", licenseNo: "MDCN/SEED/0100", wallet: accountAt(59).address });
+    const before = await actor(res.userId);
+    expect(before.mustChangePassword).toBe(true);
+    expect(() => requirePasswordChanged(before)).toThrow(/temporary/); // every server call but two is refused
+    expect((await actor(ADE)).mustChangePassword).toBe(false); // seeded accounts and administrators chose their own
+    // A session the administrator could have opened with the temporary password, and the practitioner's own.
+    const inAnHour = new Date(Date.now() + 3_600_000);
+    await db.insert(t.sessions).values([
+      { id: "ses_other", token: "tok-other", userId: res.userId, expiresAt: inAnHour },
+      { id: "ses_own", token: "tok-own", userId: res.userId, expiresAt: inAnHour },
+    ]);
+    await refuses(account.changePassword(before, { currentPassword: "not-the-password", newPassword: "Bisi@Own2026" }, "tok-own"), 400);
+    await refuses(account.changePassword(before, { currentPassword: "Temp@Pass2026", newPassword: "Temp@Pass2026" }, "tok-own"), 400);
+    await refuses(account.changePassword(before, { currentPassword: "Temp@Pass2026", newPassword: "short" }, "tok-own"), 400);
+    await account.changePassword(before, { currentPassword: "Temp@Pass2026", newPassword: "Bisi@Own2026" }, "tok-own");
+    const after = await actor(res.userId);
+    expect(after.mustChangePassword).toBe(false);
+    expect(() => requirePasswordChanged(after)).not.toThrow();
+    const left = await db.select({ token: t.sessions.token }).from(t.sessions).where(eq(t.sessions.userId, res.userId));
+    expect(left.map((x) => x.token)).toEqual(["tok-own"]); // every other session is signed out
+    // Better Auth itself now refuses the temporary password and accepts the new one.
+    await expect(auth.api.signInEmail({ body: { email: "b.ogun@prms.test", password: "Temp@Pass2026" } })).rejects.toThrow();
+    expect((await auth.api.signInEmail({ body: { email: "b.ogun@prms.test", password: "Bisi@Own2026" } })).user.id).toBe(res.userId);
   });
 });

@@ -27,6 +27,8 @@ export type Actor = {
   wallet: string | null;
   licenseNo: string | null;
   patientId: string | null;
+  /** the password was chosen by an administrator and has not yet been replaced */
+  mustChangePassword: boolean;
   affiliations: Affiliation[];
   /** the working hospital (FR12); null for patients and the registrar */
   hospitalId: string | null;
@@ -53,6 +55,7 @@ export async function loadActor(userId: string, preferredHospitalId?: string | n
     wallet: u.publicKey,
     licenseNo: u.medicalLicenseNo,
     patientId: u.role === "patient" ? (p?.id ?? null) : null,
+    mustChangePassword: u.mustChangePassword,
     affiliations,
     hospitalId: working?.hospitalId ?? null,
     working,
@@ -81,6 +84,14 @@ function affiliationsOf(userId: string) {
 
 export function requireRole(actor: Actor, ...roles: Role[]) {
   if (!roles.includes(actor.role)) throw forbidden("Your role does not allow this action.");
+}
+
+/**
+ * A practitioner whose password an administrator chose must replace it before doing anything else, so that the
+ * administrator, who knows it, cannot act as that practitioner. Checked by the server on every call.
+ */
+export function requirePasswordChanged(actor: Actor) {
+  if (actor.mustChangePassword) throw forbidden("Choose a new password first: the one you were given by your administrator is temporary.");
 }
 
 /**

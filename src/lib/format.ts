@@ -35,3 +35,7 @@ export const roleLabel: Record<string, string> = {
 export const homeFor: Record<string, string> = {
   patient: "/patient", doctor: "/doctor", nurse: "/nurse", lab_technician: "/lab", hospital_admin: "/admin", registrar: "/registrar",
 };
+
+/** The choices the registration form offers. The server accepts only these, so a hand-made request cannot store anything else. */
+export const BLOOD_GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"] as const;
+export const GENOTYPES = ["AA", "AS", "AC", "SS", "SC"] as const;

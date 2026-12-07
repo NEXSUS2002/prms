@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { AuthLayout } from "~/components/AuthArt";
-import { Badge, Banner, ErrorBanner } from "~/components/ui";
+import { Badge, Banner, ErrorBanner, PasswordInput } from "~/components/ui";
 import { call, messageOf } from "~/lib/call";
 import { submitApplication } from "~/server/api.functions";
 
@@ -37,10 +37,10 @@ function RegisterHospital() {
       wide
       headline="Bring your hospital onto the network."
       points={[
-        { tag: "Step 1", title: "Apply", text: "Tell us about the facility and who will administer it." },
-        { tag: "Step 2", title: "Registrar review", text: "The platform registrar checks the facility registration." },
-        { tag: "Step 3", title: "Hospital recorded on the ledger", text: "Your admin wallet becomes the only one that can verify your staff." },
-        { tag: "Step 4", title: "Add your departments and staff", text: "Doctors, nurses and laboratory staff, each with a verified licence." },
+        { title: "Apply", text: "Tell us about the facility and who will administer it." },
+        { title: "Registrar review", text: "The platform registrar checks the facility registration." },
+        { title: "Hospital recorded on the ledger", text: "Your admin wallet becomes the only one that can verify your staff." },
+        { title: "Add your departments and staff", text: "Doctors, nurses and laboratory staff, each with a verified licence." },
       ]}
     >
       <div>
@@ -141,7 +141,7 @@ function RegisterHospital() {
           </div>
           <div className="field">
             <label htmlFor="ap">Administrator's password</label>
-            <input className="input" id="ap" type="password" required minLength={8} value={f.adminPassword} onChange={set("adminPassword")} autoComplete="new-password" />
+            <PasswordInput id="ap" required minLength={8} value={f.adminPassword} onChange={set("adminPassword")} autoComplete="new-password" />
             <span className="hint">The administrator signs in with this once the hospital is approved.</span>
           </div>
           <div className="field">

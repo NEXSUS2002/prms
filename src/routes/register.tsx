@@ -2,9 +2,10 @@ import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-rout
 import { useState } from "react";
 import { AuthLayout } from "~/components/AuthArt";
 import { useSession } from "~/components/session";
-import { ErrorBanner } from "~/components/ui";
+import { ErrorBanner, PasswordInput } from "~/components/ui";
 import { authClient } from "~/lib/auth-client";
 import { call, messageOf } from "~/lib/call";
+import { BLOOD_GROUPS, GENOTYPES } from "~/lib/format";
 import { landingFor } from "~/lib/guard";
 import { completePatientProfile } from "~/server/api.functions";
 
@@ -49,9 +50,9 @@ function Register() {
     <AuthLayout
       headline="Create your health record."
       points={[
-        { tag: "Step 1", title: "Your details", text: "An account and the basic facts every clinician needs." },
-        { tag: "Step 2", title: "Connect a wallet", text: "Your wallet is the key that approves or refuses access." },
-        { tag: "Step 3", title: "Your timeline", text: "Entries from every hospital you attend appear in one place." },
+        { title: "Your details", text: "An account and the basic facts every clinician needs." },
+        { title: "Connect a wallet", text: "Your wallet is the key that approves or refuses access." },
+        { title: "Your timeline", text: "Entries from every hospital you attend appear in one place." },
       ]}
     >
       <div>
@@ -75,7 +76,7 @@ function Register() {
             </div>
             <div className="field">
               <label htmlFor="password">Password</label>
-              <input className="input" id="password" type="password" required minLength={8} value={f.password} onChange={set("password")} autoComplete="new-password" />
+              <PasswordInput id="password" required minLength={8} value={f.password} onChange={set("password")} autoComplete="new-password" />
               <span className="hint">At least 8 characters</span>
             </div>
           </>
@@ -98,7 +99,7 @@ function Register() {
             <label htmlFor="bg">Blood group</label>
             <select className="select" id="bg" value={f.bloodGroup} onChange={set("bloodGroup")}>
               <option value="">Not known</option>
-              {["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"].map((g) => (
+              {BLOOD_GROUPS.map((g) => (
                 <option key={g}>{g}</option>
               ))}
             </select>
@@ -107,7 +108,7 @@ function Register() {
             <label htmlFor="gt">Genotype</label>
             <select className="select" id="gt" value={f.genotype} onChange={set("genotype")}>
               <option value="">Not known</option>
-              {["AA", "AS", "AC", "SS", "SC"].map((g) => (
+              {GENOTYPES.map((g) => (
                 <option key={g}>{g}</option>
               ))}
             </select>

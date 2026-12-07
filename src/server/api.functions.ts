@@ -7,7 +7,7 @@ import * as lab from "./lab.server";
 import * as records from "./records.server";
 import * as registry from "./registry.server";
 import { publicChainConfig } from "./chain.server";
-import { rememberWorkingHospital, run, runPublic } from "./session.server";
+import { currentSessionToken, rememberWorkingHospital, run, runPublic } from "./session.server";
 import { loadActor } from "./actor.server";
 import { forbidden } from "./util.server";
 import type { EntryInput, ObservationInput } from "./records.server";
@@ -17,9 +17,14 @@ import type { ApplicationInput, StaffInput } from "./registry.server";
 // ---------------------------------------------------------------- session
 export const getMe = createServerFn({ method: "GET" }).handler(async () => {
   // One session check: run() fails with 401 when nobody is signed in, which simply means "no one".
-  const res = await run(async (a) => account.describeActor(a));
+  // Allowed before a temporary password is replaced: the browser needs to know who is signed in to send them to /password.
+  const res = await run(async (a) => account.describeActor(a), { beforePasswordChange: true });
   return { me: res.ok ? res.data : null, chain: publicChainConfig() };
 });
+
+export const changeMyPassword = createServerFn({ method: "POST" })
+  .validator((d: { currentPassword: string; newPassword: string }) => d)
+  .handler(({ data }) => run(async (a) => account.changePassword(a, data, await currentSessionToken()), { beforePasswordChange: true }));
 
 export const setWorkingHospital = createServerFn({ method: "POST" })
   .validator((d: { hospitalId: string }) => d)

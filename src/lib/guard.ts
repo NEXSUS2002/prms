@@ -2,10 +2,14 @@ import { redirect } from "@tanstack/react-router";
 import type { Session } from "~/components/session";
 import { homeFor } from "./format";
 
-/** Where a signed-in user should be: the wallet step first, then the interface of his or her role. */
+/**
+ * Where a signed-in user should be: a new password if an administrator chose the current one, then the wallet step,
+ * then the interface of his or her role.
+ */
 export function landingFor(session: Session): string | null {
   const me = session.me;
   if (!me) return null;
+  if (me.user.mustChangePassword) return "/password";
   if (me.user.role === "patient" && !me.patientId) return "/register";
   if (!me.user.wallet) return "/wallet";
   return homeFor[me.user.role] ?? "/";

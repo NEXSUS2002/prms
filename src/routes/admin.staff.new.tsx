@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useMe, useSession } from "~/components/session";
-import { Badge, Banner, ErrorBanner, Hash, TxModal, useAction, useTx } from "~/components/ui";
+import { Badge, Banner, ErrorBanner, Hash, PasswordInput, TxModal, useAction, useTx } from "~/components/ui";
 import { call } from "~/lib/call";
 import type { Data } from "~/lib/types";
 import { sendContractTx } from "~/lib/wallet";
@@ -118,9 +118,9 @@ function AddStaff() {
               <span className="hint">The practitioner signs with this wallet. It cannot be changed afterwards.</span>
             </div>
             <div className="field">
-              <label htmlFor="pw">Initial password</label>
-              <input className="input" id="pw" type="password" minLength={8} value={f.password} onChange={set("password")} autoComplete="new-password" />
-              <span className="hint">Give it to the practitioner in person. Leave empty if the practitioner already has a PRMS account at another hospital.</span>
+              <label htmlFor="pw">Temporary password</label>
+              <PasswordInput id="pw" minLength={8} value={f.password} onChange={set("password")} autoComplete="new-password" />
+              <span className="hint">Give it to the practitioner in person. PRMS asks for a new password of their own at the first sign-in. Leave empty if the practitioner already has a PRMS account at another hospital.</span>
             </div>
           </fieldset>
           {!created ? (

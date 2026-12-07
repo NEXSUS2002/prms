@@ -1,6 +1,6 @@
 import { getCookie, getRequest, setCookie } from "@tanstack/react-start/server";
 import { auth } from "~/lib/auth.server";
-import { type Actor, loadActor } from "./actor.server";
+import { type Actor, loadActor, requirePasswordChanged } from "./actor.server";
 import { AppError } from "./util.server";
 
 const HOSPITAL_COOKIE = "prms_working_hospital";
@@ -8,6 +8,12 @@ const HOSPITAL_COOKIE = "prms_working_hospital";
 export async function sessionUserId(): Promise<string | null> {
   const session = await auth.api.getSession({ headers: getRequest().headers });
   return session?.user.id ?? null;
+}
+
+/** The token of this browser's session, so that a password change can sign out every other session but this one. */
+export async function currentSessionToken(): Promise<string | null> {
+  const session = await auth.api.getSession({ headers: getRequest().headers });
+  return session?.session.token ?? null;
 }
 
 /** The signed-in user, with the hospital he or she chose to work at (FR12). */
@@ -23,10 +29,15 @@ export function rememberWorkingHospital(hospitalId: string) {
 
 export type Result<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
 
-/** Runs a service call for the signed-in user and turns any failure into a plain result the browser can show. */
-export async function run<T>(fn: (actor: Actor) => Promise<T>): Promise<Result<T>> {
+/**
+ * Runs a service call for the signed-in user and turns any failure into a plain result the browser can show.
+ * A user who must replace a temporary password is refused, except by the calls marked beforePasswordChange.
+ */
+export async function run<T>(fn: (actor: Actor) => Promise<T>, opts?: { beforePasswordChange?: boolean }): Promise<Result<T>> {
   try {
-    return { ok: true, data: await fn(await currentActor()) };
+    const actor = await currentActor();
+    if (!opts?.beforePasswordChange) requirePasswordChanged(actor);
+    return { ok: true, data: await fn(actor) };
   } catch (e) {
     return fail(e);
   }
