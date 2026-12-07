@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
 import { Icon } from "./ui";
 
-// The photograph behind the green panel (public/auth-bg.jpg). Its licence, CC BY-SA 4.0, requires this credit
-// wherever the photograph is shown, so the credit is not hidden on narrow screens.
+// The photograph behind the green panel (public/auth-bg.jpg): "Doctor examines patient with stethoscope", released
+// into the public domain by the US National Cancer Institute (image 4523). No credit is legally required, but the
+// source is named anyway, as it would be in any academic work.
 const PHOTO = {
-  what: "University College Hospital, Ibadan",
-  by: "Eukoha",
-  page: "https://commons.wikimedia.org/wiki/File:University_College_Hospital,_Ibadan.jpg",
-  licence: "CC BY-SA 4.0",
-  licenceUrl: "https://creativecommons.org/licenses/by-sa/4.0/",
+  what: "Doctor examines patient with stethoscope",
+  by: "National Cancer Institute",
+  page: "https://commons.wikimedia.org/wiki/File:Doctor_examines_patient_with_stethoscope.jpg",
+  licence: "public domain",
 };
 
 export function AuthLayout({ headline, points, children, wide }: { headline: string; points?: Array<{ title: string; text: string }>; children: ReactNode; wide?: boolean }) {
@@ -42,12 +42,8 @@ export function AuthLayout({ headline, points, children, wide }: { headline: str
               Photo:{" "}
               <a href={PHOTO.page} target="_blank" rel="noreferrer">
                 {PHOTO.what}
-              </a>{" "}
-              by {PHOTO.by},{" "}
-              <a href={PHOTO.licenceUrl} target="_blank" rel="noreferrer">
-                {PHOTO.licence}
               </a>
-              , via Wikimedia Commons
+              , {PHOTO.by}, {PHOTO.licence}, via Wikimedia Commons
             </p>
           </div>
         </section>

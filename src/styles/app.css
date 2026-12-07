@@ -205,7 +205,7 @@ html, body { margin: 0; background: var(--color-bg); }
 
 /* ---- auth ---- */
 .auth{min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-.auth-art{position:relative;isolation:isolate;background:var(--evergreen-900) url("/auth-bg.jpg") center/cover no-repeat;color:rgba(255,255,255,.86);padding:48px;display:flex;flex-direction:column;justify-content:space-between;gap:32px}
+.auth-art{position:relative;isolation:isolate;background:var(--evergreen-900) url("/auth-bg.jpg") 30% center/cover no-repeat;color:rgba(255,255,255,.86);padding:48px;display:flex;flex-direction:column;justify-content:space-between;gap:32px}
 /* The tint keeps white text readable on any part of the photograph: darker at the top (logo) and bottom (small text). */
 .auth-art::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(10,61,51,.84) 0%,rgba(10,61,51,.7) 45%,rgba(7,43,36,.93) 100%)}
 .auth-art .big{font-size:36px;line-height:1.2;font-weight:600;letter-spacing:-.015em;color:#fff;margin:0;max-width:15ch}

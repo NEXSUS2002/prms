@@ -18,6 +18,7 @@ Final-year project, Department of Computer Science, University of Ibadan.
 - **Laboratory workflow (FR5, FR6, FR11).** Orders issue single-use, time-limited tokens to a department, at any hospital that accepts them. Technicians see only the requisition, and upload the findings with up to four images (a printout, scan or film), encrypted for the ordering doctor and covered by the result's anchored hash.
 - **Nursing (FR7)** and **unified timeline (FR8).** Ward lists and vital signs; one chronological record across hospitals, which the patient can print or save as a PDF, whole or one hospital at a time.
 - **Network administration (FR9, FR10, FR12, FR13).** The registrar admits hospitals, administrators verify staff and define departments, clinicians choose their working hospital.
+- **Accounts.** Anyone can register, but only as a patient. Staff accounts are created by their hospital's administrator with a temporary password, which the practitioner must replace at the first sign-in before anything else works. Every password field has a button that shows or hides the password.
 
 Six roles: patient, doctor, nurse, laboratory technician, hospital administrator and platform registrar.
 
@@ -80,7 +81,7 @@ To sign actions, import that person's `privateKey` from `wallets.local.json` int
 ## Testing
 
 ```bash
-pnpm test               # 62 automated tests of FR1–FR13 on a fresh local chain and database
+pnpm test               # 65 automated tests of FR1–FR13 and of accounts, on a fresh local chain and database
 ```
 
 The 59-case manual test plan is in [seed/TEST_SCENARIOS.md](seed/TEST_SCENARIOS.md).
@@ -101,3 +102,9 @@ scripts/       Deploy, seed and demonstration scripts
 
 - [docs/GUIDE.md](docs/GUIDE.md): MetaMask setup, the ten-minute demonstration, deployment to Sepolia, Neon and
   Vercel, all commands, and troubleshooting.
+
+## Credits
+
+The photograph on the sign-in page, *Doctor examines patient with stethoscope* (2005), was released into the public
+domain by the US National Cancer Institute ([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Doctor_examines_patient_with_stethoscope.jpg)).
+The interface uses the Poppins and IBM Plex typefaces, both under the SIL Open Font License.
