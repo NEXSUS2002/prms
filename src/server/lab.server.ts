@@ -185,6 +185,9 @@ export async function labQueue(actor: Actor) {
 
 export async function labRequestForUpload(actor: Actor, requestId: string) {
   const { departmentId } = technicianDepartment(actor);
+  // As in the queue (least privilege): a technician who is suspended, or not yet verified, opens no requisition and
+  // receives no token, even from the address of one he or she opened earlier.
+  if (!activeHere(actor)) throw forbidden("Your account is not verified at this department, or it is suspended.");
   const [row] = await requisitionRows(eq(labRequests.id, requestId));
   if (!row) throw notFound("Requisition not found.");
   if (row.q.departmentId !== departmentId) throw forbidden("This requisition is addressed to another department.");

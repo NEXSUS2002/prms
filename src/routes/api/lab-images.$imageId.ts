@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { auth } from "~/lib/auth.server";
-import { loadActor } from "~/server/actor.server";
+import { loadActor, requirePasswordChanged } from "~/server/actor.server";
 import { labImage } from "~/server/lab.server";
 import { AppError } from "~/server/util.server";
 
@@ -17,7 +17,10 @@ export const Route = createFileRoute("/api/lab-images/$imageId")({
         try {
           const session = await auth.api.getSession({ headers: request.headers });
           if (!session) return plain(401, "Please sign in.");
-          const img = await labImage(await loadActor(session.user.id), params.imageId);
+          const actor = await loadActor(session.user.id);
+          // The same rule as every server call (run() in session.server.ts): nothing before a temporary password is replaced.
+          requirePasswordChanged(actor);
+          const img = await labImage(actor, params.imageId);
           return new Response(new Uint8Array(img.bytes), {
             headers: {
               "content-type": img.type,

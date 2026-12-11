@@ -230,9 +230,9 @@ function cleanEntry(input: EntryInput) {
   };
 }
 
-async function runEngine(patientId: string, drugs: string[], diagnoses: string[]) {
+async function runEngine(patientId: string, drugs: string[], diagnoses: string[], exec: Exec = db) {
   // The whole history, from every hospital: this is what makes the check cross-facility.
-  const history = await db
+  const history = await exec
     .select({ id: clinicalRecords.id, status: clinicalRecords.status, diagnosis: clinicalRecords.diagnosis, meds: clinicalRecords.prescribedMedications, timestamp: clinicalRecords.timestamp, hospital: hospitals.name, city: hospitals.city })
     .from(clinicalRecords)
     .innerJoin(hospitals, eq(hospitals.id, clinicalRecords.hospitalId))
@@ -286,33 +286,47 @@ export async function checkPrescription(actor: Actor, patientId: string, input: 
   };
 }
 
+/** Thrown inside the transaction when the engine refuses an entry, so that nothing is stored; createEntry returns it. */
+class Blocked extends Error {
+  constructor(readonly conflict: ReturnType<typeof describeConflict>) {
+    super("blocked by the Contraindication Engine");
+  }
+}
+
 export async function createEntry(actor: Actor, patientId: string, input: EntryInput) {
   await doctorWithAccess(actor, patientId);
   const e = cleanEntry(input);
-  const { result, history } = await runEngine(patientId, e.medications.map((m) => m.drug), e.diagnoses);
-  // Algorithm 1: a conflict returns false and nothing is written.
-  if (!result.allowed) return { saved: false as const, conflict: describeConflict(result, history) };
-
   const ward = input.admission?.departmentId ? await wardOf(actor, input.admission.departmentId) : null;
-  const row = await saveAnchored(
-    { patientId, hospitalId: actor.hospitalId!, authorId: actor.userId, recordType: "consultation", diagnosis: e.diagnoses, prescribedMedications: e.medications, notes: e.notes },
-    anchorPlain,
-    {
-      // Checked under the patient's lock, so two doctors cannot admit the same patient at the same moment.
-      check: async (tx) => {
-        if (!ward) return;
-        const [open] = await tx.select().from(admissions).where(and(eq(admissions.patientId, patientId), eq(admissions.status, "ADMITTED")));
-        if (open) throw badRequest("This patient is already admitted. Discharge the patient before a new admission.");
+  let row: Saved;
+  try {
+    row = await saveAnchored(
+      { patientId, hospitalId: actor.hospitalId!, authorId: actor.userId, recordType: "consultation", diagnosis: e.diagnoses, prescribedMedications: e.medications, notes: e.notes },
+      anchorPlain,
+      {
+        check: async (tx) => {
+          // Algorithm 1: a conflict returns false and nothing is written. The engine runs here, under the patient's
+          // lock, so the history it reads includes every entry stored before this one: of two conflicting
+          // prescriptions sent at the same moment, by one doctor or by two, the second is checked against the first.
+          const { result, history } = await runEngine(patientId, e.medications.map((m) => m.drug), e.diagnoses, tx);
+          if (!result.allowed) throw new Blocked(describeConflict(result, history));
+          // Also under the lock, so two doctors cannot admit the same patient at the same moment.
+          if (!ward) return;
+          const [open] = await tx.select().from(admissions).where(and(eq(admissions.patientId, patientId), eq(admissions.status, "ADMITTED")));
+          if (open) throw badRequest("This patient is already admitted. Discharge the patient before a new admission.");
+        },
+        after: async (tx) => {
+          if (!ward) return;
+          await tx.insert(admissions).values({
+            id: newId("adm"), patientId, hospitalId: actor.hospitalId!, departmentId: ward.id, bed: input.admission?.bed?.trim() || null,
+            reason: input.admission?.reason?.trim() || e.diagnoses.map(diagnosisName).join(", ") || null, admittedBy: actor.userId,
+          });
+        },
       },
-      after: async (tx) => {
-        if (!ward) return;
-        await tx.insert(admissions).values({
-          id: newId("adm"), patientId, hospitalId: actor.hospitalId!, departmentId: ward.id, bed: input.admission?.bed?.trim() || null,
-          reason: input.admission?.reason?.trim() || e.diagnoses.map(diagnosisName).join(", ") || null, admittedBy: actor.userId,
-        });
-      },
-    },
-  );
+    );
+  } catch (err) {
+    if (err instanceof Blocked) return { saved: false as const, conflict: err.conflict };
+    throw err;
+  }
   return { saved: true as const, recordId: row.id, txHash: row.txHash, recordHash: row.recordHash, admittedTo: ward?.name ?? null };
 }
 
@@ -408,7 +422,13 @@ export async function wardList(actor: Actor) {
   const ids = rows.map((r) => r.p.id);
   const [obs, pending] = ids.length
     ? await Promise.all([
-        db.select().from(clinicalRecords).where(and(inArray(clinicalRecords.patientId, ids), eq(clinicalRecords.recordType, "observation"))).orderBy(desc(clinicalRecords.timestamp)),
+        // Only the latest observation of each patient (DISTINCT ON), not every observation of the admission: a ward
+        // with patients observed every four hours would otherwise send back hundreds of rows to show one per bed.
+        db
+          .selectDistinctOn([clinicalRecords.patientId], { patientId: clinicalRecords.patientId, timestamp: clinicalRecords.timestamp, vitals: clinicalRecords.vitals })
+          .from(clinicalRecords)
+          .where(and(inArray(clinicalRecords.patientId, ids), eq(clinicalRecords.recordType, "observation")))
+          .orderBy(clinicalRecords.patientId, desc(clinicalRecords.timestamp), desc(clinicalRecords.seq)),
         db
           .select({ q: labRequests, department: departments.name })
           .from(labRequests)

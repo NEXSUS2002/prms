@@ -81,7 +81,7 @@ To sign actions, import that person's `privateKey` from `wallets.local.json` int
 ## Testing
 
 ```bash
-pnpm test               # 65 automated tests of FR1–FR13 and of accounts, on a fresh local chain and database
+pnpm test               # 66 automated tests of FR1–FR13 and of accounts, on a fresh local chain and database
 ```
 
 The 59-case manual test plan is in [seed/TEST_SCENARIOS.md](seed/TEST_SCENARIOS.md).

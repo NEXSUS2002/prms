@@ -1,7 +1,7 @@
 // Runs the test scenarios of seed/TEST_SCENARIOS.md against the real service code, an in-memory PostgreSQL
 // and a local blockchain. Wallet signatures that a user would give in MetaMask are produced here with the
 // same derived keys.
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createWalletClient, http } from "viem";
 import { prmsAbi } from "~/chain/abi";
@@ -113,6 +113,27 @@ describe("FR3 Contraindication Engine", () => {
       expect(res.txHash).toMatch(/^0x/);
       expect(await read<string>("recordHash", [idHash(res.recordId)])).toBe("0x" + res.recordHash);
     }
+    expect((await records.verifyChain("pat_03")).valid).toBe(true);
+  });
+  it("of two conflicting prescriptions submitted at the same moment, only the first is saved", async () => {
+    // CR17: potassium chloride with spironolactone. Each prescription is safe alone; the second must be checked
+    // against the first, even though both were sent before either was stored.
+    // On Neon and Sepolia a record is stored about 12 seconds after it is checked, once its hash is in a block. The
+    // in-memory database runs one query at a time, which hides that gap, so each save is held back here for 300 ms.
+    const real = getDbHandle().db;
+    const transaction = real.transaction.bind(real);
+    const slow = vi.spyOn(real, "transaction").mockImplementation((async (...args: Parameters<typeof transaction>) => {
+      await new Promise((r) => setTimeout(r, 300));
+      return transaction(...args);
+    }) as never);
+    const bello = await actor(BEL, "hosp_b");
+    const results = await Promise.all([
+      records.createEntry(bello, "pat_03", { diagnoses: [], notes: "Hypokalaemia.", medications: [med("potassium_chloride", true)] }),
+      records.createEntry(bello, "pat_03", { diagnoses: [], notes: "Fluid overload.", medications: [med("spironolactone", true)] }),
+    ]).finally(() => slow.mockRestore());
+    expect(results.map((r) => r.saved).sort()).toEqual([false, true]);
+    const blocked = results.find((r) => !r.saved);
+    if (blocked && !blocked.saved) expect(blocked.conflict.ruleId).toBe("CR17");
     expect((await records.verifyChain("pat_03")).valid).toBe(true);
   });
 });
@@ -377,6 +398,10 @@ describe("FR7 nursing (Halima Yusuf)", () => {
     expect(sum.observations[0].id).toBe(res.recordId);
     expect(sum.observations[0].author).toBe("Nurse Funmilayo Ojo");
     expect(sum.diagnoses).toContain("Pregnancy");
+    // The ward list shows this latest observation, not an earlier one.
+    const bed = (await records.wardList(ojo)).patients.find((p) => p.patientId === "pat_07")!;
+    expect(bed.lastObservationAt).toBe(res.timestamp);
+    expect(bed.lastVitals?.pulse_bpm).toBe(86);
   });
   it("rejects impossible vital signs", async () => {
     await refuses(records.recordObservation(await actor(OJO), "pat_07", { vitals: { temperature_c: 99 }, notes: "" }), 400);
@@ -488,9 +513,10 @@ describe("FR10 hospital administration (Hospital A)", () => {
   it("TC-FR10-06 a suspended technician cannot upload until re-verified", async () => {
     const kemi = await actor(ADMIN_A);
     const zainab = (await registry.listStaff(kemi)).staff.find((s) => s.userId === RAD)!;
+    const req = await lab.labRequestForUpload(await actor(RAD), "lrq_0002"); // opened while still verified
     await registry.confirmStaffSuspension(kemi, zainab.affiliationId, await sign(ADMIN_A, "suspendPractitioner", [walletOf(RAD)]));
     expect((await lab.labQueue(await actor(RAD))).requests).toEqual([]); // a suspended technician sees no requisitions
-    const req = await lab.labRequestForUpload(await actor(RAD), "lrq_0002");
+    await refuses(lab.labRequestForUpload(await actor(RAD), "lrq_0002"), 403); // nor one opened by its address, nor its token
     await refuses(lab.uploadResult(await actor(RAD), "lrq_0002", { token: req.token!, result: "Clear lung fields." }), 403);
     await registry.confirmStaffVerification(kemi, zainab.affiliationId, await sign(ADMIN_A, "verifyPractitioner", [walletOf(RAD), "MLSCN/SEED/0002"]));
     expect((await lab.labQueue(await actor(RAD))).requests.map((r) => r.code)).toContain("LRQ-0002");
