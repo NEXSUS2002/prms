@@ -22,6 +22,20 @@
       "when": 1796643888171,
       "tag": "0002_must_change_password",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797173246068,
+      "tag": "0003_built_in_wallet",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797174700457,
+      "tag": "0004_gas_top_ups",
+      "breakpoints": true
     }
   ]
 }

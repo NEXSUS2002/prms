@@ -1,8 +1,12 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { AuthLayout } from "~/components/AuthArt";
+import { PassphraseMeter } from "~/components/PassphraseMeter";
 import { Badge, Banner, ErrorBanner, PasswordInput } from "~/components/ui";
 import { call, messageOf } from "~/lib/call";
+import { bindingMessage, MIN_PASSPHRASE } from "~/lib/keystore";
+import { passphraseStrength } from "~/lib/passphraseStrength";
+import { makeWallet } from "~/lib/wallet";
 import { submitApplication } from "~/server/api.functions";
 
 export const Route = createFileRoute("/register-hospital")({ component: RegisterHospital });
@@ -11,11 +15,13 @@ const STATES = ["Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa", 
 const LABS = ["Haematology", "Radiology", "Chemical Pathology", "Medical Microbiology", "Histopathology", "Blood Bank"];
 
 function RegisterHospital() {
-  const [f, setF] = useState({ name: "", level: "secondary", state: "Lagos", city: "", facilityRegistrationNo: "", adminName: "", adminEmail: "", adminWallet: "", adminPassword: "", other: "" });
+  const [f, setF] = useState({ name: "", level: "secondary", state: "Lagos", city: "", facilityRegistrationNo: "", adminName: "", adminEmail: "", adminPassword: "", walletPassphrase: "", walletPassphraseAgain: "", other: "" });
   const [labs, setLabs] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ reference: string; name: string; adminName: string } | null>(null);
+  const [done, setDone] = useState<{ reference: string; name: string; adminName: string; recoveryCode: string } | null>(null);
+  // What a guesser who knows this application would try first in the administrator's wallet passphrase.
+  const about = [f.adminName, f.adminEmail, f.name, f.city, f.state];
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
   const submit = async (e: React.FormEvent) => {
@@ -24,7 +30,14 @@ function RegisterHospital() {
     setError(null);
     try {
       const departments = [...labs, ...f.other.split(",").map((x) => x.trim()).filter(Boolean)];
-      setDone(await call(submitApplication({ data: { ...f, departments } })));
+      const problem = (await passphraseStrength(f.walletPassphrase, about)).problem ?? (f.walletPassphrase !== f.walletPassphraseAgain ? "The two wallet passphrases are not the same." : null);
+      if (problem) throw new Error(problem);
+      if (f.walletPassphrase === f.adminPassword) throw new Error("Choose a wallet passphrase that is different from the sign-in password.");
+      // The administrator's wallet is made here, in this browser. Only its sealed keystore is sent with the application.
+      const w = await makeWallet(f.walletPassphrase, bindingMessage(f.adminEmail.trim().toLowerCase()));
+      const { walletPassphrase: _p, walletPassphraseAgain: _a, ...form } = f;
+      const res = await call(submitApplication({ data: { ...form, departments, adminWallet: w.address, adminKeystore: w.keystore, adminWalletSignature: w.signature } }));
+      setDone({ ...res, recoveryCode: w.recoveryCode });
     } catch (err) {
       setError(messageOf(err));
     } finally {
@@ -39,7 +52,7 @@ function RegisterHospital() {
       points={[
         { title: "Apply", text: "Tell us about the facility and who will administer it." },
         { title: "Registrar review", text: "The platform registrar checks the facility registration." },
-        { title: "Hospital recorded on the ledger", text: "Your admin wallet becomes the only one that can verify your staff." },
+        { title: "Hospital recorded on the ledger", text: "The administrator's wallet, made with this form, becomes the only one that can verify your staff." },
         { title: "Add your departments and staff", text: "Doctors, nurses and laboratory staff, each with a verified licence." },
       ]}
     >
@@ -68,6 +81,9 @@ function RegisterHospital() {
               <Badge tone="pending">Awaiting registrar</Badge>
             </dd>
           </dl>
+          <Banner tone="ok">
+            <b>The administrator's wallet recovery code:</b> <span className="mono">{done.recoveryCode}</span>. If the wallet passphrase is forgotten, this code is the only way to set a new one, and PRMS cannot show it again. Write it down and keep it with the hospital's management records.
+          </Banner>
           <Link className="btn btn-secondary btn-block" to="/">
             Back to sign in
           </Link>
@@ -144,11 +160,20 @@ function RegisterHospital() {
             <PasswordInput id="ap" required minLength={8} value={f.adminPassword} onChange={set("adminPassword")} autoComplete="new-password" />
             <span className="hint">The administrator signs in with this once the hospital is approved.</span>
           </div>
-          <div className="field">
-            <label htmlFor="aw">Administrator's wallet address</label>
-            <input className="input mono" id="aw" required placeholder="0x…" value={f.adminWallet} onChange={set("adminWallet")} />
-            <span className="hint">This wallet will sign every staff verification for the hospital. Keep it under management control.</span>
+          <div className="grid2">
+            <div className="field">
+              <label htmlFor="aw">Administrator's wallet passphrase</label>
+              <PasswordInput id="aw" required minLength={MIN_PASSPHRASE} value={f.walletPassphrase} onChange={set("walletPassphrase")} autoComplete="new-password" />
+              <PassphraseMeter value={f.walletPassphrase} about={about} />
+            </div>
+            <div className="field">
+              <label htmlFor="aw2">Type it again</label>
+              <PasswordInput id="aw2" required value={f.walletPassphraseAgain} onChange={set("walletPassphraseAgain")} autoComplete="new-password" />
+            </div>
           </div>
+          <span className="hint" style={{ marginTop: -8 }}>
+            PRMS makes the administrator's wallet in this browser and seals it with this passphrase, which must be rated Strong and differ from the password. The wallet signs every staff verification for the hospital.
+          </span>
           <button className="btn btn-primary btn-block" disabled={busy}>
             {busy ? "Submitting…" : "Submit application"}
           </button>

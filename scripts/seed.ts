@@ -1,5 +1,5 @@
 import { getDbHandle } from "~/db/index.server";
-import { seedAll } from "~/server/seed.server";
+import { DEMO_WALLET_PASSPHRASE, seedAll } from "~/server/seed.server";
 import { finish, reason } from "./finish";
 
 async function main() {
@@ -7,11 +7,12 @@ async function main() {
   await handle.migrate();
   const { wallets, password } = await seedAll();
   console.log("\nEvery account signs in with the password:", password);
-  console.log("Wallet for each account (import the private key into MetaMask to act as that person):\n");
+  console.log("Every account's PRMS wallet opens with the wallet passphrase:", DEMO_WALLET_PASSPHRASE);
+  console.log("Wallet address of each account:\n");
   for (const w of wallets.filter((x) => x.role !== "relayer").slice(0, 60)) {
     console.log(`  ${(w.email ?? "").padEnd(28)} ${w.role.padEnd(16)} ${w.address}`);
   }
-  console.log("\nPrivate keys are in wallets.local.json (not committed to git).");
+  console.log("\nThe private keys are also in wallets.local.json (not committed to git).");
   await handle.close();
 }
 

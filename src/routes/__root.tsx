@@ -45,12 +45,9 @@ function RootDocument({ children }: { children: ReactNode }) {
       <body>
         {children}
         <Scripts />
-        {/* The service worker makes the app installable and keeps the shell available offline. */}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `if ("serviceWorker" in navigator && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") { window.addEventListener("load", function () { navigator.serviceWorker.register("/sw.js").catch(function () {}); }); }`,
-          }}
-        />
+        {/* The service worker makes the app installable and keeps the shell available offline. A file rather than an
+            inline script, so the Content-Security-Policy can refuse every inline script without the page's nonce. */}
+        <script src="/register-sw.js" defer />
       </body>
     </html>
   );

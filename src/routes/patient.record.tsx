@@ -70,9 +70,6 @@ function RecordExtract() {
             Print or save as PDF
           </button>
         </div>
-        <p className="small muted" style={{ margin: 0 }}>
-          On a phone, open PRMS in Chrome or Safari to save or print: the MetaMask app's browser may not offer printing.
-        </p>
       </div>
 
       <article className="doc" aria-label="Record extract">

@@ -64,7 +64,7 @@ async function main() {
     if (index === undefined) throw new Error(`${label.trim()}: the patient's wallet does not come from WALLET_MNEMONIC.`);
     await topUp(patient);
     const hash = await walletClient(index).writeContract({ address: contractAddress(), abi: prmsAbi, functionName: "grantAccess" as never, args: [doctor] as never });
-    // The same check the app makes when a patient approves in MetaMask.
+    // The same check the app makes when a patient approves with the built-in wallet.
     const ev = await expectEvent(hash, "AccessGranted", patient);
     const expiresAt = new Date(Number(ev.args.expiresAt) * 1000);
     // The contract keeps one expiry per patient and doctor, so the new grant replaces any older one still marked active.

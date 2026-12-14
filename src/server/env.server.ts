@@ -23,8 +23,12 @@ export function getEnv() {
   const deployment = readDeployment(chain);
   const contractAddress = (process.env.CONTRACT_ADDRESS || deployment?.address || "") as `0x${string}` | "";
   const mnemonic = (process.env.WALLET_MNEMONIC || DEFAULT_MNEMONIC).replace(/^"|"$/g, "").trim();
-  if (chain === "sepolia" && mnemonic === DEFAULT_MNEMONIC) {
-    throw new Error("WALLET_MNEMONIC is still the public Hardhat test phrase. Set your own phrase in .env before using Sepolia.");
+  // The deployed server needs only the relayer's key. The phrase, which also yields the registrar's key and every
+  // seeded user's key, is then kept off the server and used only by the deploy and seed scripts on your computer.
+  const relayerKey = (process.env.RELAYER_PRIVATE_KEY || "").replace(/^"|"$/g, "").trim();
+  if (relayerKey && !/^0x[0-9a-fA-F]{64}$/.test(relayerKey)) throw new Error("RELAYER_PRIVATE_KEY must be 0x followed by 64 hexadecimal characters.");
+  if (chain === "sepolia" && !relayerKey && mnemonic === DEFAULT_MNEMONIC) {
+    throw new Error("WALLET_MNEMONIC is still the public Hardhat test phrase. Set your own phrase (or RELAYER_PRIVATE_KEY) in .env before using Sepolia.");
   }
   // The value is used exactly as given (no trimming), so that a working deployment never sees its key change.
   const authSecret = process.env.BETTER_AUTH_SECRET || DEFAULT_SECRET;
@@ -40,6 +44,7 @@ export function getEnv() {
     contractAddress,
     deployBlock: deployment?.deployBlock ?? 0,
     mnemonic,
+    relayerKey: (relayerKey || null) as `0x${string}` | null,
     databaseUrl: process.env.DATABASE_URL?.trim() || "",
     authSecret,
     authUrl: process.env.BETTER_AUTH_URL || "http://localhost:3000",

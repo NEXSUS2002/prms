@@ -1,6 +1,7 @@
 import { type InputHTMLAttributes, type ReactNode, useCallback, useState } from "react";
 import { messageOf } from "~/lib/call";
 import { shortHash } from "~/lib/format";
+import { cancelUnlock, submitPassphrase, useWallet } from "~/lib/wallet";
 import { useSession } from "./session";
 
 const PATHS: Record<string, string> = {
@@ -93,7 +94,7 @@ export function Modal({ label, children }: { label: string; children: ReactNode 
 export type TxStage = "idle" | "wallet" | "ledger";
 
 /**
- * Runs an action that needs a wallet signature: `sign` opens MetaMask and returns the transaction hash,
+ * Runs an action that needs a wallet signature: `sign` signs with the user's wallet and returns the transaction hash,
  * `confirm` tells the server, which checks the transaction on the ledger before changing anything.
  */
 export function useTx() {
@@ -117,7 +118,9 @@ export function useTx() {
 }
 
 export function TxModal({ stage, title }: { stage: TxStage; title: string }) {
-  if (stage === "idle") return null;
+  const wallet = useWallet();
+  // While the wallet asks for its passphrase, its own dialog is shown instead.
+  if (stage === "idle" || wallet.request) return null;
   return (
     <Modal label={title}>
       <div className="row">
@@ -125,10 +128,68 @@ export function TxModal({ stage, title }: { stage: TxStage; title: string }) {
         <h2 className="h2">{title}</h2>
       </div>
       {stage === "wallet" ? (
-        <p style={{ margin: 0 }}>Confirm the request in MetaMask. Nothing is recorded until you sign.</p>
+        <p style={{ margin: 0 }}>Signing with your PRMS wallet and sending the transaction…</p>
       ) : (
         <p style={{ margin: 0 }}>Signed. Waiting for the transaction to be included on the ledger…</p>
       )}
+    </Modal>
+  );
+}
+
+/**
+ * The wallet's passphrase prompt. A page that signs asks the wallet for its key; while the wallet is locked, this
+ * dialog says what is about to be signed and asks for the wallet passphrase. It is rendered once, in the app shell.
+ */
+export function WalletDialog() {
+  const wallet = useWallet();
+  const [passphrase, setPassphrase] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!wallet.request) return null;
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await submitPassphrase(passphrase);
+      setPassphrase("");
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const close = () => {
+    setPassphrase("");
+    setError(null);
+    cancelUnlock();
+  };
+  return (
+    <Modal label="Sign with your wallet">
+      <form className="stack" onSubmit={submit}>
+        <div className="row">
+          <Icon name="key" />
+          <h2 className="h2">Sign with your wallet</h2>
+        </div>
+        <div className="card" style={{ padding: 12 }}>
+          <div className="small muted">You are about to sign</div>
+          <div>{wallet.request.action}</div>
+        </div>
+        <ErrorBanner message={error} />
+        <div className="field">
+          <label htmlFor="wallet-passphrase">Wallet passphrase</label>
+          <PasswordInput id="wallet-passphrase" autoFocus required value={passphrase} onChange={(e) => setPassphrase(e.target.value)} autoComplete="off" />
+          <span className="hint">Your wallet stays open in this tab for 15 minutes, so you are not asked again for each signature.</span>
+        </div>
+        <div className="row grow-sm">
+          <button className="btn btn-primary" disabled={busy || !passphrase}>
+            {busy ? "Opening…" : "Sign"}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={close} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </form>
     </Modal>
   );
 }

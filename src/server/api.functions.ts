@@ -13,6 +13,7 @@ import { forbidden } from "./util.server";
 import type { EntryInput, ObservationInput } from "./records.server";
 import type { RequisitionInput, ResultInput } from "./lab.server";
 import type { ApplicationInput, StaffInput } from "./registry.server";
+import type { Keystore } from "~/lib/keystore";
 
 // ---------------------------------------------------------------- session
 export const getMe = createServerFn({ method: "GET" }).handler(async () => {
@@ -40,9 +41,15 @@ export const completePatientProfile = createServerFn({ method: "POST" })
   .validator((d: { dateOfBirth: string; sex: string; bloodGroup?: string; genotype?: string }) => d)
   .handler(({ data }) => run((a) => account.completePatientProfile(a, data)));
 
-export const bindWallet = createServerFn({ method: "POST" })
-  .validator((d: { address: string; signature: string }) => d)
-  .handler(({ data }) => run((a) => account.bindWallet(a, data)));
+// The built-in wallet. Its key is made and opened in the browser; these calls store and return the sealed keystore.
+export const createWallet = createServerFn({ method: "POST" })
+  .validator((d: { address: string; signature: string; keystore: Keystore }) => d)
+  .handler(({ data }) => run((a) => account.createWallet(a, data)));
+export const getMyKeystore = createServerFn({ method: "GET" }).handler(() => run((a) => account.myKeystore(a)));
+export const replaceWalletKeystore = createServerFn({ method: "POST" })
+  .validator((d: { keystore: Keystore; signature: string }) => d)
+  .handler(({ data }) => run((a) => account.replaceKeystore(a, data)));
+export const ensureGas = createServerFn({ method: "POST" }).handler(() => run((a) => account.ensureGas(a)));
 
 export const getCatalogues = createServerFn({ method: "GET" }).handler(() => runPublic(async () => account.catalogues()));
 

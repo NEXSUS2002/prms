@@ -4,14 +4,17 @@ import { homeFor } from "./format";
 
 /**
  * Where a signed-in user should be: a new password if an administrator chose the current one, then the wallet step,
- * then the interface of his or her role.
+ * then the interface of their role.
  */
 export function landingFor(session: Session): string | null {
   const me = session.me;
   if (!me) return null;
   if (me.user.mustChangePassword) return "/password";
   if (me.user.role === "patient" && !me.patientId) return "/register";
-  if (!me.user.wallet) return "/wallet";
+  // Everyone needs a wallet address (it is their identity on the ledger). Those who sign transactions also need its
+  // sealed key stored, so the wallet can be opened in PRMS. Nurses and laboratory technicians never sign.
+  const signs = me.user.role !== "nurse" && me.user.role !== "lab_technician";
+  if (!me.user.wallet || (signs && !me.user.walletReady)) return "/wallet";
   return homeFor[me.user.role] ?? "/";
 }
 

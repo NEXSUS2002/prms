@@ -3,6 +3,9 @@ import { and, asc, desc, eq, inArray, ne, or } from "drizzle-orm";
 import { hashPassword } from "better-auth/crypto";
 import { db, type DB } from "~/db/index.server";
 import { accounts, departments, hospitalApplications, hospitals, staffAffiliations, users } from "~/db/schema";
+import { verifyMessage, type Hex } from "viem";
+import { keystoreProblem, type Keystore } from "~/lib/keystore";
+import { bindingMessage } from "./account.server";
 import { type Actor, requireRole } from "./actor.server";
 import { expectEvent, idHash } from "./chain.server";
 import { AppError, badRequest, forbidden, isAddress, lower, newId, nextCode, notFound } from "./util.server";
@@ -25,6 +28,8 @@ export async function createUserWithPassword(
     role: string;
     licenseNo?: string | null;
     wallet?: string | null;
+    /** the built-in wallet's sealed key, when the wallet was made before the account (a hospital application) */
+    keystore?: Keystore | null;
     /** true when someone other than the user chose the password */
     mustChangePassword?: boolean;
   },
@@ -39,6 +44,7 @@ export async function createUserWithPassword(
     role: input.role,
     medicalLicenseNo: input.licenseNo ?? null,
     publicKey: input.wallet ? lower(input.wallet) : null,
+    walletKeystore: input.keystore ?? null,
     mustChangePassword: input.mustChangePassword ?? false,
   });
   await exec.insert(accounts).values({ id: newId("acc"), accountId: id, providerId: "credential", userId: id, password: input.passwordHash });
@@ -70,6 +76,9 @@ export type ApplicationInput = {
   adminEmail: string;
   adminWallet: string;
   adminPassword: string;
+  /** the administrator's built-in wallet, made in the browser with the application, and its signature of the binding message */
+  adminKeystore?: Keystore;
+  adminWalletSignature?: string;
 };
 
 export async function submitApplication(input: ApplicationInput) {
@@ -82,6 +91,13 @@ export async function submitApplication(input: ApplicationInput) {
   if ((input.adminPassword ?? "").length < 8) throw badRequest("The administrator's password must have at least 8 characters.");
   const email = input.adminEmail.toLowerCase();
   const wallet = lower(input.adminWallet);
+  if (input.adminKeystore) {
+    const problem = keystoreProblem(input.adminKeystore);
+    if (problem) throw badRequest(problem);
+    if (input.adminKeystore.address !== wallet) throw badRequest("The administrator's keystore belongs to a different wallet.");
+    const signed = await verifyMessage({ address: wallet as Hex, message: bindingMessage(email), signature: (input.adminWalletSignature ?? "0x") as Hex }).catch(() => false);
+    if (!signed) throw badRequest("The administrator's wallet signature does not match the wallet.");
+  }
   const clash = adminClash(await accountsUsing(db, [email], [wallet]), email, wallet);
   if (clash) throw badRequest(`${clash} The administrator needs an email address and a wallet of their own.`);
   const waiting = await db
@@ -107,6 +123,7 @@ export async function submitApplication(input: ApplicationInput) {
     adminEmail: email,
     adminWallet: wallet,
     adminPasswordHash: await hashPassword(input.adminPassword),
+    adminKeystore: input.adminKeystore ?? null,
   });
   return { id, reference, name, adminName: input.adminName.trim() };
 }
@@ -147,7 +164,7 @@ export async function registryOverview(actor: Actor) {
 
 const plannedHospitalId = (applicationId: string) => "hosp_" + applicationId.replace(/^app_/, "");
 
-/** Called after the registrar has signed registerHospital in MetaMask. */
+/** Called after the registrar has signed registerHospital with the built-in wallet. */
 export async function confirmHospitalApproval(actor: Actor, applicationId: string, txHash: string) {
   requireRole(actor, "registrar");
   const [app] = await db.select().from(hospitalApplications).where(eq(hospitalApplications.id, applicationId));
@@ -172,7 +189,7 @@ export async function confirmHospitalApproval(actor: Actor, applicationId: strin
     if (clash) {
       throw badRequest(`${clash} The hospital is recorded on the ledger, but its administrator's account cannot be created. Reject the application and ask the hospital to apply again with an email address and wallet of the administrator's own.`);
     }
-    const adminId = await createUserWithPassword({ name: app.adminName, email: app.adminEmail, passwordHash: app.adminPasswordHash, role: "hospital_admin", wallet: app.adminWallet }, tx);
+    const adminId = await createUserWithPassword({ name: app.adminName, email: app.adminEmail, passwordHash: app.adminPasswordHash, role: "hospital_admin", wallet: app.adminWallet, keystore: app.adminKeystore }, tx);
     await tx.insert(hospitals).values({
       id: hospitalId, code, name: app.name, city: app.city, state: app.state, level: app.level,
       facilityRegistrationNo: app.facilityRegistrationNo, adminUserId: adminId, adminWallet: app.adminWallet, registeredTx: txHash,
@@ -195,7 +212,7 @@ export async function rejectApplication(actor: Actor, applicationId: string, not
   return { ok: true };
 }
 
-/** Called after the registrar has signed setHospitalActive in MetaMask. */
+/** Called after the registrar has signed setHospitalActive with the built-in wallet. */
 export async function confirmHospitalStatus(actor: Actor, hospitalId: string, txHash: string) {
   requireRole(actor, "registrar");
   const [h] = await db.select().from(hospitals).where(eq(hospitals.id, hospitalId));
@@ -252,7 +269,8 @@ export type StaffInput = {
   role: string;
   departmentId: string;
   licenseNo: string;
-  wallet: string;
+  /** optional: a new practitioner makes a built-in wallet at the first sign-in, and is verified after that */
+  wallet?: string;
   position?: string;
 };
 
@@ -262,33 +280,36 @@ export async function addStaff(actor: Actor, input: StaffInput) {
   if (!STAFF_ROLES.includes(input.role)) throw badRequest("Choose a role: doctor, nurse or laboratory technician.");
   if (!input.name?.trim() || !EMAIL.test(input.email ?? "")) throw badRequest("Enter the practitioner's name and a valid email address.");
   if (!input.licenseNo?.trim()) throw badRequest("Enter the licence number.");
-  if (!isAddress(input.wallet)) throw badRequest("The wallet address is not a valid address.");
+  if (input.wallet && !isAddress(input.wallet)) throw badRequest("The wallet address is not a valid address.");
   const [dept] = await db.select().from(departments).where(and(eq(departments.id, input.departmentId), eq(departments.hospitalId, hospitalId)));
   if (!dept) throw badRequest("Choose one of your hospital's departments.");
   const wantType = input.role === "lab_technician" ? "LABORATORY" : input.role === "nurse" ? "WARD" : "CLINICAL";
   if (dept.type !== wantType) throw badRequest(`A ${input.role.replace("_", " ")} must be assigned to a ${wantType.toLowerCase()} department.`);
 
   const email = input.email.toLowerCase();
-  const wallet = lower(input.wallet);
+  const wallet = input.wallet ? lower(input.wallet) : null;
   const [existing] = await db.select().from(users).where(eq(users.email, email));
   let userId: string;
   if (existing) {
     // A practitioner who already works at another hospital: add a second affiliation (FR12).
     if (existing.role !== input.role) throw badRequest("That email belongs to an account with a different role.");
-    if (existing.publicKey && existing.publicKey !== wallet) throw badRequest("That practitioner is already bound to a different wallet.");
+    if (existing.publicKey && wallet && existing.publicKey !== wallet) throw badRequest("That practitioner is already bound to a different wallet.");
     const [dup] = await db.select().from(staffAffiliations).where(and(eq(staffAffiliations.userId, existing.id), eq(staffAffiliations.hospitalId, hospitalId)));
     if (dup) throw badRequest("That practitioner is already on your staff register.");
     userId = existing.id;
   } else {
     if ((input.password ?? "").length < 8) throw badRequest("Set a temporary password of at least 8 characters.");
-    const [walletTaken] = await db.select({ id: users.id }).from(users).where(eq(users.publicKey, wallet));
-    if (walletTaken) throw badRequest("That wallet address is already bound to another account.");
+    if (wallet) {
+      const [walletTaken] = await db.select({ id: users.id }).from(users).where(eq(users.publicKey, wallet));
+      if (walletTaken) throw badRequest("That wallet address is already bound to another account.");
+    }
     // The administrator knows this password, so the practitioner must replace it at the first sign-in.
     userId = await createUserWithPassword({ name: input.name.trim(), email, passwordHash: await hashPassword(input.password), role: input.role, licenseNo: input.licenseNo.trim(), wallet, mustChangePassword: true });
   }
   const affiliationId = newId("aff");
   await db.insert(staffAffiliations).values({ id: affiliationId, userId, hospitalId, departmentId: dept.id, position: input.position?.trim() || null });
-  return { affiliationId, userId, wallet, licenseNo: existing?.medicalLicenseNo ?? input.licenseNo.trim() };
+  // An existing practitioner already has a wallet; a new one has none until the first sign-in.
+  return { affiliationId, userId, wallet: existing?.publicKey ?? wallet, licenseNo: existing?.medicalLicenseNo ?? input.licenseNo.trim() };
 }
 
 async function ownAffiliation(actor: Actor, affiliationId: string) {
@@ -304,7 +325,7 @@ async function ownAffiliation(actor: Actor, affiliationId: string) {
   return { ...row, hospitalId };
 }
 
-/** Called after the administrator has signed verifyPractitioner in MetaMask. Also used to lift a suspension. */
+/** Called after the administrator has signed verifyPractitioner with the built-in wallet. Also used to lift a suspension. */
 export async function confirmStaffVerification(actor: Actor, affiliationId: string, txHash: string) {
   const { aff, user, hospitalId } = await ownAffiliation(actor, affiliationId);
   const ev = await expectEvent(txHash, "PractitionerVerified", actor.wallet);
@@ -315,7 +336,7 @@ export async function confirmStaffVerification(actor: Actor, affiliationId: stri
   return { status: "ACTIVE", txHash };
 }
 
-/** Called after the administrator has signed suspendPractitioner in MetaMask. */
+/** Called after the administrator has signed suspendPractitioner with the built-in wallet. */
 export async function confirmStaffSuspension(actor: Actor, affiliationId: string, txHash: string) {
   const { aff, user, hospitalId } = await ownAffiliation(actor, affiliationId);
   const ev = await expectEvent(txHash, "PractitionerSuspended", actor.wallet);
@@ -329,7 +350,7 @@ export async function confirmStaffSuspension(actor: Actor, affiliationId: string
 /** Details the client needs to build the verify / suspend transaction. */
 export async function staffTxTarget(actor: Actor, affiliationId: string) {
   const { aff, user } = await ownAffiliation(actor, affiliationId);
-  if (!user.publicKey) throw badRequest("This practitioner has no wallet address on file.");
+  if (!user.publicKey) throw badRequest("This practitioner has not set up a wallet yet. They do so at their first sign-in; verify them after that.");
   if (!user.medicalLicenseNo) throw badRequest("This practitioner has no licence number on file.");
   return { affiliationId: aff.id, wallet: user.publicKey, licenseNo: user.medicalLicenseNo, name: user.name, status: aff.status };
 }

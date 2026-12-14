@@ -2,11 +2,12 @@
 // Every person, hospital and licence number in that data is invented.
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { sql } from "drizzle-orm";
 import { hashPassword } from "better-auth/crypto";
-import { createWalletClient, formatEther, parseEther, toHex } from "viem";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { createWalletClient, formatEther, parseEther, toHex, type Hex } from "viem";
 import { prmsAbi } from "~/chain/abi";
 import { db } from "~/db/index.server";
+import { createKeystore, type Keystore } from "~/lib/keystore";
 import * as t from "~/db/schema";
 import { accountAt, chain, contractAddress, FIRST_USER_INDEX, hexHash, idHash, read, REGISTRAR_INDEX, relay, RELAYER_INDEX, rpcTransport } from "./chain.server";
 import { getEnv } from "./env.server";
@@ -16,6 +17,45 @@ import { createUserWithPassword } from "./registry.server";
 import { encryptFor, setCounterAtLeast, sha256 } from "./util.server";
 
 type Json = Record<string, any>;
+
+// The demonstration accounts' built-in wallets are sealed with this published passphrase and recovery code, so that
+// anyone trying PRMS can sign as any seeded person. A wallet made in the app uses a passphrase only its owner knows.
+export const DEMO_WALLET_PASSPHRASE = "prms-demo-wallet";
+export const DEMO_RECOVERY_CODE = "PRMS-2026-0000-0000-0000";
+
+/**
+ * Seals and stores the key of every account, and of every application still waiting for the registrar, whose wallet
+ * address is in `wallets` but whose keystore is missing: the demonstration data of a database seeded before the
+ * built-in wallet existed. Changes nothing else.
+ */
+export async function addMissingKeystores(wallets: Array<{ address: string; privateKey: string }>) {
+  const keyOf = new Map(wallets.map((w) => [w.address.toLowerCase(), w.privateKey as Hex]));
+  const seal = (key: Hex) => createKeystore(key, DEMO_WALLET_PASSPHRASE, DEMO_RECOVERY_CODE);
+  const accounts = await db.select({ id: t.users.id, wallet: t.users.publicKey }).from(t.users).where(and(isNotNull(t.users.publicKey), isNull(t.users.walletKeystore)));
+  const apps = await db
+    .select({ id: t.hospitalApplications.id, wallet: t.hospitalApplications.adminWallet })
+    .from(t.hospitalApplications)
+    .where(and(eq(t.hospitalApplications.status, "AWAITING_REVIEW"), isNull(t.hospitalApplications.adminKeystore)));
+  // An application naming a wallet that an account already has can never be approved, so it is left alone.
+  const bound = new Set((await db.select({ wallet: t.users.publicKey }).from(t.users).where(isNotNull(t.users.publicKey))).map((u) => u.wallet));
+  const open = apps.filter((a) => !bound.has(a.wallet));
+  let sealed = 0;
+  await Promise.all([
+    ...accounts.map(async (u) => {
+      const key = keyOf.get(u.wallet!);
+      if (!key) return;
+      await db.update(t.users).set({ walletKeystore: await seal(key) }).where(eq(t.users.id, u.id));
+      sealed++;
+    }),
+    ...open.map(async (a) => {
+      const key = keyOf.get(a.wallet);
+      if (!key) return;
+      await db.update(t.hospitalApplications).set({ adminKeystore: await seal(key) }).where(eq(t.hospitalApplications.id, a.id));
+      sealed++;
+    }),
+  ]);
+  return { sealed, withoutKey: accounts.length + open.length - sealed };
+}
 const load = (name: string): Json[] => JSON.parse(readFileSync(resolve(process.cwd(), "seed", "data", name), "utf8"));
 const clean = (name: string) => name.replace(" (fictional)", "");
 
@@ -75,13 +115,16 @@ export async function seedAll(opts: { log?: (m: string) => void; writeWalletFile
 
   // ---- empty the database (the seed can be run again on a fresh contract)
   await db.execute(sql`TRUNCATE TABLE lab_images, lab_results, lab_requests, disputes, clinical_records, admissions, access_grants, patients,
-    staff_affiliations, departments, hospital_applications, hospitals, sessions, accounts, verifications, users, counters RESTART IDENTITY CASCADE`);
+    staff_affiliations, departments, hospital_applications, hospitals, gas_top_ups, sessions, accounts, verifications, users, counters RESTART IDENTITY CASCADE`);
 
-  // ---- accounts
+  // ---- accounts, each with its built-in wallet sealed under the demonstration passphrase
   log("Creating accounts ...");
   const passwordHash = await hashPassword(users[0].password);
+  const keystores = new Map(
+    await Promise.all(users.map(async (u) => [u.id, await createKeystore(hex(indexOf.get(u.id)!), DEMO_WALLET_PASSPHRASE, DEMO_RECOVERY_CODE)] as const)),
+  );
   for (const u of users) {
-    await createUserWithPassword({ id: u.id, name: u.name, email: u.email, passwordHash, role: u.role, licenseNo: u.medical_license_no, wallet: addr(u.id) });
+    await createUserWithPassword({ id: u.id, name: u.name, email: u.email, passwordHash, role: u.role, licenseNo: u.medical_license_no, wallet: addr(u.id), keystore: keystores.get(u.id) });
   }
 
   // ---- hospitals: recorded in the database and admitted on the contract by the registrar
@@ -118,16 +161,19 @@ export async function seedAll(opts: { log?: (m: string) => void; writeWalletFile
   const hospC = hospitals.find((h) => h.id === "hosp_c")!;
   for (const a of applications) {
     let wallet: string;
+    let adminKeystore: Keystore | null = null;
     if (String(a.admin_wallet ?? "").startsWith("SAME AS")) wallet = addr(hospC.admin_user_id); // must be rejected: wallet already bound
     else {
       const index = next++;
       wallet = accountAt(index).address.toLowerCase();
       wallets.push({ index, label: `${a.admin_name} (administrator named in application ${a.reference})`, role: "hospital_admin (after approval)", email: a.admin_email, address: wallet, privateKey: hex(index) });
+      // As if made in the application form: the administrator's account gets this wallet when the registrar approves.
+      adminKeystore = await createKeystore(hex(index), DEMO_WALLET_PASSPHRASE, DEMO_RECOVERY_CODE);
     }
     await db.insert(t.hospitalApplications).values({
       id: a.id, reference: a.reference, name: clean(a.name), city: a.city, state: a.state, level: a.level,
       facilityRegistrationNo: a.facility_registration_no, departments: a.laboratory_departments, adminName: a.admin_name,
-      adminEmail: a.admin_email, adminWallet: wallet, adminPasswordHash: passwordHash,
+      adminEmail: a.admin_email, adminWallet: wallet, adminPasswordHash: passwordHash, adminKeystore,
     });
   }
 
@@ -223,7 +269,8 @@ export async function seedAll(opts: { log?: (m: string) => void; writeWalletFile
 
   wallets.sort((a, b) => a.index - b.index);
   if (opts.writeWalletFile !== false) {
-    writeFileSync(resolve(process.cwd(), "wallets.local.json"), JSON.stringify({ chain: env.chain, password: users[0].password, wallets }, null, 2) + "\n");
+    const file = { chain: env.chain, password: users[0].password, walletPassphrase: DEMO_WALLET_PASSPHRASE, recoveryCode: DEMO_RECOVERY_CODE, wallets };
+    writeFileSync(resolve(process.cwd(), "wallets.local.json"), JSON.stringify(file, null, 2) + "\n");
   }
   log(`Seeded ${users.length} accounts, ${hospitals.length} hospitals, ${records.length} records.`);
   return { wallets, indexOf, password: users[0].password as string };

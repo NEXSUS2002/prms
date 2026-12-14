@@ -114,7 +114,7 @@ function Staff() {
               </div>
               <div>
                 <span className="mono small">{s.licenseNo}</span>
-                <div className="small muted mono">{shortHash(s.wallet)}</div>
+                <div className="small muted mono">{s.wallet ? shortHash(s.wallet) : "No wallet yet"}</div>
               </div>
               <div>
                 <Badge tone={tone}>{label}</Badge>
@@ -129,10 +129,14 @@ function Staff() {
                   <button className="btn btn-danger-outline" style={{ minHeight: 36, padding: "0 12px" }} disabled={tx.busy} onClick={() => suspend(s.affiliationId)}>
                     Suspend
                   </button>
-                ) : (
+                ) : s.wallet ? (
                   <button className="btn btn-primary" style={{ minHeight: 36, padding: "0 12px" }} disabled={tx.busy} onClick={() => verify(s.affiliationId)}>
                     {s.status === "SUSPENDED" ? "Re-verify" : "Verify"}
                   </button>
+                ) : (
+                  <span className="small muted" title="The practitioner sets up a wallet at the first sign-in. You can verify them after that.">
+                    Waiting for first sign-in
+                  </span>
                 )}
               </div>
             </div>

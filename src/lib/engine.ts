@@ -13,10 +13,26 @@ export type Rule = {
   id: string;
   type: "DRUG_DIAGNOSIS_CONFLICT" | "DRUG_DRUG_CONFLICT";
   drugs: string[];
+  /** set when the guideline names a class: `drugs` is then every catalogue drug of these classes */
+  drug_classes?: string[];
   diagnoses?: string[];
   conflicts_with?: string[];
+  conflicts_with_classes?: string[];
   reason: string;
-  source: { document: string; printed_page: number; statement: string };
+  source: {
+    document: string;
+    printed_page: number;
+    pdf_page: number;
+    chapter: string;
+    section: string;
+    subheading: string;
+    /** quoted from the guideline; " … " joins parts of one item, such as a drug's heading and the sentence under it */
+    statement: string;
+  };
+  /** how the statement was turned into this rule, and what part of it is not encoded */
+  interpretation: string;
+  /** the statements of docs/guideline-audit.csv that this rule encodes */
+  audit_statements: string[];
 };
 export type CheckResult =
   | { allowed: true }

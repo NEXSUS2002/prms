@@ -1,4 +1,5 @@
 import { boolean, index, integer, jsonb, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import type { Keystore } from "~/lib/keystore";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -18,6 +19,11 @@ export const users = pgTable("users", {
   // Set when an administrator chose the password (a practitioner added to the staff register). Until the user replaces
   // it, the server refuses every call except reading the session and changing the password.
   mustChangePassword: boolean("must_change_password").notNull().default(false),
+  // The built-in wallet: the private key sealed in the browser with the user's wallet passphrase (and a recovery code).
+  // The server keeps it so the wallet opens on any device, but cannot open it.
+  walletKeystore: jsonb("wallet_keystore").$type<Keystore>(),
+  // When the server last sent this wallet test ETH for transaction fees (limits how often it does).
+  gasFundedAt: ts("gas_funded_at"),
 });
 
 export const sessions = pgTable("sessions", {
@@ -57,6 +63,21 @@ export const verifications = pgTable("verifications", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
+// Every top-up of test ETH the relayer sent to a user's wallet for transaction fees. Counted to cap how much the
+// relayer gives away in a day, in all and to any one wallet, and kept as a record of where the relayer's ETH went.
+export const gasTopUps = pgTable(
+  "gas_top_ups",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    wallet: text("wallet").notNull(),
+    amountWei: text("amount_wei").notNull(),
+    txHash: text("tx_hash"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("gas_top_ups_created").on(t.createdAt), index("gas_top_ups_user").on(t.userId, t.createdAt)],
+);
+
 // ---------------------------------------------------------------- network registry
 export const hospitals = pgTable("hospitals", {
   id: text("id").primaryKey(),
@@ -86,6 +107,7 @@ export const hospitalApplications = pgTable("hospital_applications", {
   adminEmail: text("admin_email").notNull(),
   adminWallet: text("admin_wallet").notNull(),
   adminPasswordHash: text("admin_password_hash").notNull(),
+  adminKeystore: jsonb("admin_keystore").$type<Keystore>(), // the administrator's built-in wallet, made with the application
   status: text("status").notNull().default("AWAITING_REVIEW"), // AWAITING_REVIEW | APPROVED | REJECTED
   decisionNote: text("decision_note"),
   hospitalId: text("hospital_id").references(() => hospitals.id),

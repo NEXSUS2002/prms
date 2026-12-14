@@ -1,33 +1,35 @@
 // Runs the test scenarios of seed/TEST_SCENARIOS.md against the real service code, an in-memory PostgreSQL
-// and a local blockchain. Wallet signatures that a user would give in MetaMask are produced here with the
-// same derived keys.
+// and a local blockchain. Transactions that a user would sign with the built-in wallet are signed here with the
+// same keys (the seeded users' keys are derived from the test phrase; new wallets are made as the browser makes them).
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
-import { createWalletClient, http } from "viem";
+import { eq, inArray, ne } from "drizzle-orm";
+import { createWalletClient, http, toHex, type Hex } from "viem";
+import { english, generateMnemonic, generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { prmsAbi } from "~/chain/abi";
 import { db, getDbHandle } from "~/db/index.server";
 import * as t from "~/db/schema";
 import { diagnosisName } from "~/lib/catalogue";
 import { checkContraindications } from "~/lib/engine";
 import { extractHospitals, recordExtract } from "~/lib/extract";
+import { bindingMessage, changePassphrase, createKeystore, keystoreMessage, newRecoveryCode, openKeystore } from "~/lib/keystore";
 import { auth } from "~/lib/auth.server";
 import * as account from "~/server/account.server";
 import { loadActor, requirePasswordChanged, type Actor } from "~/server/actor.server";
-import { accountAt, chain, contractAddress, idHash, read } from "~/server/chain.server";
+import { accountAt, chain, contractAddress, idHash, read, relayerAddress, resetChainClients } from "~/server/chain.server";
 import * as consent from "~/server/consent.server";
 import { deployContract } from "~/server/deploy.server";
 import { getEnv } from "~/server/env.server";
 import * as lab from "~/server/lab.server";
 import * as records from "~/server/records.server";
 import * as registry from "~/server/registry.server";
-import { seedAll } from "~/server/seed.server";
+import { addMissingKeystores, DEMO_RECOVERY_CODE, DEMO_WALLET_PASSPHRASE, seedAll } from "~/server/seed.server";
 import { decryptFor, encryptFor, sha256 } from "~/server/util.server";
 import cases from "../seed/data/prescription_test_cases.json";
 
 let indexOf: Map<string, number>;
 const silent = () => undefined;
 
-/** Sign and send a contract call as a seeded user (or a raw account index), like MetaMask would. */
+/** Sign and send a contract call as a seeded user (or a raw account index), as the built-in wallet does. */
 async function sign(who: string | number, functionName: string, args: unknown[]): Promise<string> {
   const { chain: c, publicClient, env } = chain();
   const index = typeof who === "number" ? who : indexOf.get(who)!;
@@ -359,6 +361,152 @@ describe("FR5/FR6 laboratory workflow", () => {
   });
 });
 
+// The threats of docs/threat-model.md (section 3) that the tests above do not already cover. Several play an insider
+// who can write to the database, or someone holding the relayer's key, to show what the ledger still prevents.
+describe("delegated laboratory tokens: threat model", () => {
+  let reqs: Array<{ id: string; tokenHash: string }> = [];
+  const secretOf = async (id: string) => (await db.select().from(t.labRequests).where(eq(t.labRequests.id, id)))[0].tokenSecret;
+  const resultsFor = (id: string) => db.select().from(t.labResults).where(eq(t.labResults.requestId, id));
+  const valid = (hash: string) => read<boolean>("isTokenValid", ["0x" + hash]);
+  const ledgerRefuses = (p: Promise<unknown>) => expect(p).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/ledger/) });
+  const anchored = async (tokenHash: string) =>
+    (await chain().publicClient.getContractEvents({ address: contractAddress(), abi: prmsAbi, eventName: "ResultAnchored", args: { tokenHash: `0x${tokenHash}` }, fromBlock: 0n }))
+      .map((e) => ({ resultHash: e.args.resultHash, txHash: e.transactionHash }));
+  const inAnHour = () => BigInt(Math.floor(Date.now() / 1000) + 3600);
+
+  beforeAll(async () => {
+    // Two Haematology tests and one Radiology test, each with its own token.
+    const res = await lab.createRequisition(await actor(ADE), "pat_06", {
+      targetHospitalId: "hosp_a",
+      items: [
+        { departmentId: "dep_a_haematology", investigation: "Erythrocyte sedimentation rate" },
+        { departmentId: "dep_a_haematology", investigation: "Blood film for malaria parasites" },
+        { departmentId: "dep_a_radiology", investigation: "Abdominal ultrasound" },
+      ],
+      indication: "Fever of unknown origin.",
+    });
+    reqs = res.requests;
+  });
+
+  it("TC-TOK-01 the secret goes to the receiving department only: never to the doctor or the patient; only its hash is public", async () => {
+    const secrets = await Promise.all(reqs.map((r) => secretOf(r.id)));
+    for (const s of secrets) expect(s).toMatch(/^[0-9a-f]{64}$/); // 256 random bits: guessing is not a practical attack
+    expect(new Set(secrets).size).toBe(3);
+    const seenByOthers = JSON.stringify([reqs, await lab.doctorOrders(await actor(ADE)), await records.getTimeline(await actor("usr_pat_06"), "pat_06"), await lab.labQueue(await actor(HAEM))]);
+    for (const s of secrets) expect(seenByOthers).not.toContain(s);
+    for (const r of reqs) expect(await valid(r.tokenHash)).toBe(true);
+  });
+
+  it("TC-TOK-02 a leaked token is useless outside its department: another hospital's Haematology, another department, other roles", async () => {
+    const [esr] = reqs;
+    const token = await secretOf(esr.id);
+    for (const outsider of ["usr_lab_c", "usr_lab_d", RAD]) {
+      await refuses(lab.labRequestForUpload(await actor(outsider), esr.id), 403);
+      await refuses(lab.uploadResult(await actor(outsider), esr.id, { token, result: "forged" }), 403);
+    }
+    for (const other of [ADE, OJO, "usr_pat_06"]) await refuses(lab.uploadResult(await actor(other), esr.id, { token, result: "forged" }), 403);
+    expect(await resultsFor(esr.id)).toEqual([]);
+    expect(await valid(esr.tokenHash)).toBe(true);
+  });
+
+  it("TC-TOK-03 a token fits its own requisition only, even within the same department", async () => {
+    const [esr, film] = reqs;
+    await refuses(lab.uploadResult(await actor(HAEM), film.id, { token: await secretOf(esr.id), result: "swapped" }), 403);
+    expect(await resultsFor(film.id)).toEqual([]);
+    expect([await valid(esr.tokenHash), await valid(film.tokenHash)]).toEqual([true, true]);
+  });
+
+  it("TC-TOK-04 the ledger binds the result to its token: the anchored hash is the hash of what the doctor decrypts", async () => {
+    const [esr] = reqs;
+    const tech = await actor(HAEM);
+    const up = await lab.uploadResult(tech, esr.id, { token: (await lab.labRequestForUpload(tech, esr.id)).token!, result: "ESR 48 mm/h" });
+    const [row] = await resultsFor(esr.id);
+    expect(await anchored(esr.tokenHash)).toEqual([{ resultHash: "0x" + sha256(decryptFor(ADE, row.resultPayload)), txHash: up.txHash }]);
+    const [, , exists, used] = await read<[string, bigint, boolean, boolean]>("labTokens", ["0x" + esr.tokenHash]);
+    expect([exists, used]).toEqual([true, true]);
+    expect((await lab.labRequestForUpload(tech, esr.id)).token).toBeNull(); // no longer handed out
+  });
+
+  it("TC-TOK-05 replay through the database: marking a used requisition open again does not reopen its token", async () => {
+    const [esr] = reqs;
+    await db.update(t.labRequests).set({ status: "PENDING" }).where(eq(t.labRequests.id, esr.id));
+    await ledgerRefuses(lab.uploadResult(await actor(HAEM), esr.id, { token: await secretOf(esr.id), result: "ESR 5 mm/h (overwrite)" }));
+    expect((await resultsFor(esr.id)).length).toBe(1);
+    await db.update(t.labRequests).set({ status: "FULFILLED" }).where(eq(t.labRequests.id, esr.id));
+  });
+
+  it("TC-TOK-06 an expired token cannot be revived by moving its expiry in the database: the ledger keeps the original", async () => {
+    const [q] = await db.select().from(t.labRequests).where(eq(t.labRequests.id, "lrq_0004"));
+    expect(await valid(q.childTokenHash)).toBe(false);
+    await db.update(t.labRequests).set({ expiresAt: new Date(Date.now() + 24 * 3600_000) }).where(eq(t.labRequests.id, q.id));
+    await ledgerRefuses(lab.uploadResult(await actor(HAEM), q.id, { token: q.tokenSecret, result: "MTB not detected" }));
+    await db.update(t.labRequests).set({ expiresAt: q.expiresAt }).where(eq(t.labRequests.id, q.id));
+    expect(await resultsFor(q.id)).toEqual([]);
+  });
+
+  it("TC-TOK-07 re-pointing a requisition to another department in the database does not move its token", async () => {
+    const [, film] = reqs;
+    const rad = await actor(RAD);
+    const token = await secretOf(film.id);
+    await db.update(t.labRequests).set({ departmentId: "dep_a_radiology" }).where(eq(t.labRequests.id, film.id));
+    await refuses(lab.uploadResult(rad, film.id, { token, result: "forged" }), 403); // the token hash covers the department
+    // An insider who also recomputes the hash for the new department has made a token the ledger never registered.
+    const [q] = await db.select().from(t.labRequests).where(eq(t.labRequests.id, film.id));
+    await db.update(t.labRequests).set({ childTokenHash: lab.childTokenHash(q.parentRequisitionId, "dep_a_radiology", token) }).where(eq(t.labRequests.id, film.id));
+    await ledgerRefuses(lab.uploadResult(rad, film.id, { token, result: "forged" }));
+    await db.update(t.labRequests).set({ departmentId: "dep_a_haematology", childTokenHash: film.tokenHash }).where(eq(t.labRequests.id, film.id));
+    expect(await resultsFor(film.id)).toEqual([]);
+    expect(await valid(film.tokenHash)).toBe(true);
+  });
+
+  it("TC-TOK-08 the contract enforces the rules itself: only the relayer writes, a token is registered once, used once, before expiry", async () => {
+    const [esr, film] = reqs;
+    const junk = "0x" + sha256("junk");
+    const [expired] = await db.select().from(t.labRequests).where(eq(t.labRequests.id, "lrq_0004"));
+    // A technician's or a doctor's own wallet cannot anchor or register, even with a real token hash.
+    await expect(sign(HAEM, "anchorResult", ["0x" + film.tokenHash, junk])).rejects.toThrow(/Only the relayer/);
+    await expect(sign(ADE, "registerToken", ["0x" + sha256("new token"), idHash("dep_a_haematology"), inAnHour()])).rejects.toThrow(/Only the relayer/);
+    // The relayer's key is held to the same rules as the server.
+    await expect(sign(1, "registerToken", ["0x" + film.tokenHash, idHash("dep_a_radiology"), inAnHour()])).rejects.toThrow(/already registered/);
+    await expect(sign(1, "anchorResult", ["0x" + esr.tokenHash, junk])).rejects.toThrow(/already used/);
+    await expect(sign(1, "anchorResult", ["0x" + expired.childTokenHash, junk])).rejects.toThrow(/expired/);
+    await expect(sign(1, "anchorResult", ["0x" + sha256("never registered"), junk])).rejects.toThrow(/Unknown token/);
+    expect(await valid(film.tokenHash)).toBe(true);
+  });
+
+  it("TC-TOK-09 relayer key compromise: the registrar replaces the key, the old key is shut out, and the server fails closed until it has the new one", async () => {
+    const [, film] = reqs;
+    const tech = await actor(HAEM);
+    const serverKey = accountAt(1).address;
+    await sign(REGISTRAR, "setRelayer", [accountAt(59).address]);
+    try {
+      await expect(sign(1, "anchorResult", ["0x" + film.tokenHash, "0x" + sha256("forged")])).rejects.toThrow(/Only the relayer/);
+      // The server still has the old key: the upload is refused, nothing is saved, and the token stays usable.
+      await refuses(lab.uploadResult(tech, film.id, { token: (await lab.labRequestForUpload(tech, film.id)).token!, result: "No parasites seen" }), 502);
+      expect(await resultsFor(film.id)).toEqual([]);
+      expect((await db.select().from(t.labRequests).where(eq(t.labRequests.id, film.id)))[0].status).toBe("PENDING");
+      expect(await valid(film.tokenHash)).toBe(true);
+      await sign(59, "registerToken", ["0x" + sha256("written with the new key"), idHash("dep_a_haematology"), inAnHour()]);
+    } finally {
+      // Giving the server its new key is a configuration change; here the registrar points the contract back at the key the tests' server holds.
+      await sign(REGISTRAR, "setRelayer", [serverKey]);
+    }
+    const up = await lab.uploadResult(tech, film.id, { token: (await lab.labRequestForUpload(tech, film.id)).token!, result: "No parasites seen" });
+    expect(up.txHash).toMatch(/^0x/);
+  });
+
+  it("TC-TOK-10 residual risk: until it is replaced, a stolen relayer key can spend an open token; the upload is then refused and the false anchor is detectable", async () => {
+    const [, , scan] = reqs;
+    const rad = await actor(RAD);
+    const forged = "0x" + sha256("forged result");
+    await sign(1, "anchorResult", ["0x" + scan.tokenHash, forged]); // the attacker, using the relayer's key directly
+    await ledgerRefuses(lab.uploadResult(rad, scan.id, { token: (await lab.labRequestForUpload(rad, scan.id)).token!, result: "Normal study" }));
+    // Detection: the ledger holds a result hash for this token that matches no stored result.
+    expect((await anchored(scan.tokenHash)).map((a) => a.resultHash)).toEqual([forged]);
+    expect(await resultsFor(scan.id)).toEqual([]);
+  });
+});
+
 describe("FR8 the patient's record extract (download or print)", () => {
   it("one hospital's extract keeps the correction another hospital made, beneath the entry it corrects", async () => {
     const tl = await records.getTimeline(await actor("usr_pat_08"), "pat_08");
@@ -636,6 +784,41 @@ describe("configuration", () => {
       }
     }
   });
+  it("TC-KEY-01 the server runs with the relayer's key alone, without the phrase that yields every other key", async () => {
+    // Threat model, section 4: the phrase also yields the registrar's key and every seeded user's key, so the
+    // deployed server is given only RELAYER_PRIVATE_KEY.
+    const relayer = accountAt(1);
+    const registrar = accountAt(0).address;
+    const relayerKey = toHex(relayer.getHdKey().privateKey!);
+    const saved = { CHAIN: process.env.CHAIN, WALLET_MNEMONIC: process.env.WALLET_MNEMONIC, RELAYER_PRIVATE_KEY: process.env.RELAYER_PRIVATE_KEY };
+    try {
+      process.env.RELAYER_PRIVATE_KEY = "0x1234";
+      expect(() => getEnv()).toThrow(/RELAYER_PRIVATE_KEY/);
+      // Sepolia refuses the public test phrase unless the relayer's own key is given.
+      process.env.CHAIN = "sepolia";
+      delete process.env.RELAYER_PRIVATE_KEY;
+      expect(() => getEnv()).toThrow(/WALLET_MNEMONIC/);
+      process.env.RELAYER_PRIVATE_KEY = relayerKey;
+      expect(getEnv().relayerKey).toBe(relayerKey);
+      // Back on the local chain, with a phrase that yields none of the PRMS keys: the server still anchors records.
+      process.env.CHAIN = "local";
+      process.env.WALLET_MNEMONIC = generateMnemonic(english);
+      resetChainClients();
+      expect(accountAt(0).address).not.toBe(registrar);
+      expect(relayerAddress()).toBe(relayer.address);
+      const vitals = { temperature_c: 36.6, pulse_bpm: 76, respiratory_rate: 15, blood_pressure: "118/78", spo2_percent: 98 };
+      const entry = await records.recordObservation(await actor(OJO), "pat_07", { vitals, notes: "Anchored by a server that holds only the relayer key." });
+      const receipt = await chain().publicClient.getTransactionReceipt({ hash: entry.txHash as Hex });
+      expect([receipt.status, receipt.from.toLowerCase()]).toEqual(["success", relayer.address.toLowerCase()]);
+      expect((await records.verifyChain("pat_07")).valid).toBe(true);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      resetChainClients();
+    }
+  });
 });
 
 describe("accounts: self-registration and passwords", () => {
@@ -685,5 +868,207 @@ describe("accounts: self-registration and passwords", () => {
     // Better Auth itself now refuses the temporary password and accepts the new one.
     await expect(auth.api.signInEmail({ body: { email: "b.ogun@prms.test", password: "Temp@Pass2026" } })).rejects.toThrow();
     expect((await auth.api.signInEmail({ body: { email: "b.ogun@prms.test", password: "Bisi@Own2026" } })).user.id).toBe(res.userId);
+  });
+});
+
+describe("built-in wallet (no browser extension)", () => {
+  // Threat model, section 5. Each wallet here is made as the wallet page makes it in the browser (src/lib/wallet.ts):
+  // a new key, sealed under the owner's passphrase and a recovery code, and a signature of the binding message.
+  const KUNLE = "kunle.new@prms.test", KUNLE_PASS = "Kunle's wallet phrase", KUNLE_NEW_PASS = "Kunle's second phrase";
+  let kunleId = "", kunleKey = "0x" as Hex, kunleRecovery = "";
+
+  async function newWallet(email: string, passphrase: string, privateKey: Hex = generatePrivateKey()) {
+    const account = privateKeyToAccount(privateKey);
+    const recoveryCode = newRecoveryCode();
+    const keystore = await createKeystore(privateKey, passphrase, recoveryCode);
+    const signature = await account.signMessage({ message: bindingMessage(email) });
+    return { address: account.address.toLowerCase(), signature, keystore, recoveryCode, account, privateKey };
+  }
+  async function signAs(account: PrivateKeyAccount, functionName: string, args: unknown[]): Promise<Hex> {
+    const { chain: c, publicClient, env } = chain();
+    const wallet = createWalletClient({ chain: c, transport: http(env.rpcUrl), account });
+    const hash = await wallet.writeContract({ address: contractAddress(), abi: prmsAbi, functionName: functionName as never, args: args as never });
+    await publicClient.waitForTransactionReceipt({ hash });
+    return hash;
+  }
+  const balanceOf = (address: string) => chain().publicClient.getBalance({ address: address as Hex });
+  const setBalance = (address: string, wei: bigint) =>
+    fetch(chain().env.rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hardhat_setBalance", params: [address, toHex(wei)] }) });
+  const lastFunded = (userId: string, minutesAgo: number) =>
+    db.update(t.users).set({ gasFundedAt: new Date(Date.now() - minutesAgo * 60_000) }).where(eq(t.users.id, userId));
+  const seededKey = (userId: string) => ({ address: walletOf(userId), privateKey: toHex(accountAt(indexOf.get(userId)!).getHdKey().privateKey!) });
+
+  it("TC-WAL-01 a new patient makes a wallet; the server checks it and stores only the sealed key", async () => {
+    const [row] = await db.select().from(t.users).where(eq(t.users.email, KUNLE));
+    kunleId = row.id;
+    const me = await actor(kunleId);
+    expect([me.wallet, me.walletReady]).toEqual([null, false]);
+    const w = await newWallet(KUNLE, KUNLE_PASS);
+    const other = await newWallet(KUNLE, KUNLE_PASS);
+    await refuses(account.createWallet(me, { ...w, address: "nope" }), 400);
+    await refuses(account.createWallet(me, { ...w, signature: other.signature }), 400); // signed with a different key
+    await refuses(account.createWallet(me, { ...w, keystore: other.keystore }), 400); // a different wallet's sealed key
+    const forAnother = await w.account.signMessage({ message: bindingMessage("emeka@prms.test") });
+    await refuses(account.createWallet(me, { ...w, signature: forAnother }), 400); // signed for another account
+    await refuses(account.createWallet(me, { ...w, keystore: await createKeystore(w.privateKey, KUNLE_PASS, w.recoveryCode, 1000) }), 400); // too few rounds
+    // Emeka's own key: the signature is genuine, but the wallet already belongs to Emeka.
+    await refuses(account.createWallet(me, await newWallet(KUNLE, KUNLE_PASS, seededKey("usr_pat_08").privateKey)), 400);
+
+    const res = await account.createWallet(me, w);
+    expect(res.wallet).toBe(w.address);
+    expect(res.gas.funded).toBe(true); // a new wallet holds no ETH, so PRMS sends a little for transaction fees
+    const after = await actor(kunleId);
+    expect([after.wallet, after.walletReady]).toEqual([w.address, true]);
+    const [stored] = await db.select().from(t.users).where(eq(t.users.id, kunleId));
+    expect(stored.walletKeystore).toEqual(w.keystore);
+    const everything = JSON.stringify(stored);
+    for (const secret of [w.privateKey.slice(2), KUNLE_PASS, w.recoveryCode]) expect(everything).not.toContain(secret);
+    // What the browser fetches on any device opens with the passphrase, or with the recovery code.
+    const { keystore } = await account.myKeystore(after);
+    expect(await openKeystore(keystore!, KUNLE_PASS)).toBe(w.privateKey);
+    expect(await openKeystore(keystore!, w.recoveryCode, "recovery")).toBe(w.privateKey);
+    // One wallet per account.
+    await refuses(account.createWallet(after, w), 400);
+    await refuses(account.createWallet(after, other), 400);
+    kunleKey = w.privateKey;
+    kunleRecovery = w.recoveryCode;
+  });
+
+  it("TC-WAL-02 the patient consents with their own key, paying the fee with the top-up", async () => {
+    const ade = await actor(ADE);
+    const kunle = await actor(kunleId);
+    await consent.requestAccess(ade, kunle.patientId!);
+    await refuses(records.getTimeline(ade, kunle.patientId!), 403);
+    const grant = (await consent.listAccess(kunle)).pending.find((p) => p.practitioner === "Dr Oluwaseun Adebayo")!;
+    const tx = await signAs(privateKeyToAccount(kunleKey), "grantAccess", [walletOf(ADE)]);
+    const receipt = await chain().publicClient.getTransactionReceipt({ hash: tx });
+    expect(receipt.from.toLowerCase()).toBe(kunle.wallet); // signed by the patient, not by the server
+    expect((await consent.confirmGrant(kunle, grant.id, tx)).status).toBe("GRANTED");
+    expect((await records.getTimeline(ade, kunle.patientId!)).patient.id).toBe(kunle.patientId);
+  });
+
+  it("TC-WAL-03 top-ups go only to signing roles, only when low, at most every 10 minutes, 5 a wallet and 30 in all a day", async () => {
+    const kunle = await actor(kunleId);
+    expect(await account.ensureGas(kunle)).toEqual({ funded: false }); // enough left
+    await setBalance(kunle.wallet!, 0n);
+    expect((await account.ensureGas(kunle)).note).toMatch(/a few minutes ago/);
+    expect(await balanceOf(kunle.wallet!)).toBe(0n);
+    await lastFunded(kunleId, 11);
+    expect((await account.ensureGas(kunle)).funded).toBe(true);
+    expect(await balanceOf(kunle.wallet!)).toBeGreaterThan(0n);
+    // Every top-up is recorded with the relayer's transfer, so where its ETH went can be checked.
+    const mine = await db.select().from(t.gasTopUps).where(eq(t.gasTopUps.userId, kunleId));
+    expect(mine.length).toBe(2); // one when the wallet was made, one now
+    for (const g of mine) {
+      const sent = await chain().publicClient.getTransaction({ hash: g.txHash as Hex });
+      expect([sent.from.toLowerCase(), sent.to?.toLowerCase(), sent.value]).toEqual([relayerAddress().toLowerCase(), kunle.wallet, BigInt(g.amountWei)]);
+    }
+    // Spending the ETH and asking again every 10 minutes stops at five top-ups a day.
+    const earlier = (userId: string, n: number) =>
+      Array.from({ length: n }, (_, i) => ({ id: `gas_test_${userId}_${i}`, userId, wallet: "0x0", amountWei: "1", createdAt: new Date(Date.now() - 3_600_000) }));
+    await db.insert(t.gasTopUps).values(earlier(kunleId, 3));
+    await setBalance(kunle.wallet!, 0n);
+    await lastFunded(kunleId, 11);
+    expect((await account.ensureGas(kunle)).note).toMatch(/5 times today/);
+    await db.delete(t.gasTopUps).where(inArray(t.gasTopUps.id, earlier(kunleId, 3).map((g) => g.id)));
+    // Thirty top-ups across the network in the last day: nothing more until tomorrow.
+    const others = (await db.select({ id: t.users.id }).from(t.users).where(ne(t.users.id, kunleId)).limit(28)).map((u) => u.id);
+    const theirs = others.flatMap((id) => earlier(id, 1));
+    await db.insert(t.gasTopUps).values(theirs);
+    expect((await account.ensureGas(kunle)).note).toMatch(/daily allowance/);
+    expect(await balanceOf(kunle.wallet!)).toBe(0n);
+    await db.delete(t.gasTopUps).where(inArray(t.gasTopUps.id, theirs.map((g) => g.id)));
+    // A nurse never signs a transaction, so a nurse's wallet is never funded.
+    const ojo = await actor(OJO);
+    const had = await balanceOf(ojo.wallet!);
+    await setBalance(ojo.wallet!, 0n);
+    expect(await account.ensureGas(ojo)).toEqual({ funded: false });
+    expect(await balanceOf(ojo.wallet!)).toBe(0n);
+    await setBalance(ojo.wallet!, had);
+    await setBalance(kunle.wallet!, 10n ** 16n);
+  });
+
+  it("TC-WAL-04 a new passphrase needs the wallet's own signature, and the recovery code keeps working", async () => {
+    const kunle = await actor(kunleId);
+    const owner = privateKeyToAccount(kunleKey);
+    const current = (await account.myKeystore(kunle)).keystore!;
+    const next = await changePassphrase(current, kunleKey, KUNLE_NEW_PASS);
+    const signature = await owner.signMessage({ message: keystoreMessage(KUNLE, next) });
+    // Someone with the session but not the key.
+    const intruder = privateKeyToAccount(generatePrivateKey());
+    await refuses(account.replaceKeystore(kunle, { keystore: next, signature: await intruder.signMessage({ message: keystoreMessage(KUNLE, next) }) }), 400);
+    // The signature names the sealed key, so it cannot be reused to store a different one.
+    const other = await changePassphrase(current, kunleKey, "a phrase chosen by someone else");
+    await refuses(account.replaceKeystore(kunle, { keystore: other, signature }), 400);
+    // The recovery copy cannot be replaced: the code written down when the wallet was made stays valid.
+    const newRecovery = await createKeystore(kunleKey, KUNLE_NEW_PASS, newRecoveryCode());
+    await refuses(account.replaceKeystore(kunle, { keystore: newRecovery, signature: await owner.signMessage({ message: keystoreMessage(KUNLE, newRecovery) }) }), 400);
+
+    await account.replaceKeystore(kunle, { keystore: next, signature });
+    const stored = (await account.myKeystore(kunle)).keystore!;
+    await expect(openKeystore(stored, KUNLE_PASS)).rejects.toThrow(/passphrase does not open/);
+    expect(await openKeystore(stored, KUNLE_NEW_PASS)).toBe(kunleKey);
+    expect(await openKeystore(stored, kunleRecovery, "recovery")).toBe(kunleKey);
+  });
+
+  it("TC-WAL-05 a practitioner added without a wallet makes one at first sign-in, and is verified after that", async () => {
+    const kemi = await actor(ADMIN_A);
+    const res = await registry.addStaff(kemi, { name: "Dr Kayode Ilori", email: "k.ilori@prms.test", password: "Temp@Pass2026", role: "doctor", departmentId: "dep_a_paediatrics", licenseNo: "MDCN/SEED/0101" });
+    expect(res.wallet).toBeNull();
+    await refuses(registry.staffTxTarget(kemi, res.affiliationId), 400); // nothing to verify on the ledger yet
+    const kayode = await actor(res.userId);
+    expect([kayode.wallet, kayode.walletReady]).toEqual([null, false]);
+    const w = await newWallet("k.ilori@prms.test", "Kayode's wallet phrase");
+    expect((await account.createWallet(kayode, w)).gas.funded).toBe(true); // a doctor signs (Glass-Break), so is funded
+    const target = await registry.staffTxTarget(kemi, res.affiliationId);
+    expect(target.wallet).toBe(w.address);
+    const tx = await sign(ADMIN_A, "verifyPractitioner", [target.wallet, target.licenseNo]);
+    expect((await registry.confirmStaffVerification(kemi, res.affiliationId, tx)).status).toBe("ACTIVE");
+    expect(await read<boolean>("isVerifiedAt", [w.address, idHash("hosp_a")])).toBe(true);
+  });
+
+  it("TC-WAL-06 a hospital application carries the administrator's sealed wallet, which becomes theirs on approval", async () => {
+    const email = "o.ugwu@enugu.test", passphrase = "Obinna's wallet phrase";
+    const w = await newWallet(email, passphrase);
+    const enugu = {
+      name: "Enugu Specialist Clinic", city: "Enugu", state: "Enugu", level: "primary", facilityRegistrationNo: "EN/77", departments: ["Radiology"],
+      adminName: "Obinna Ugwu", adminEmail: email, adminWallet: w.address, adminPassword: "password1", adminKeystore: w.keystore, adminWalletSignature: w.signature,
+    };
+    await refuses(registry.submitApplication({ ...enugu, adminWalletSignature: await w.account.signMessage({ message: bindingMessage("someone@enugu.test") }) }), 400);
+    await refuses(registry.submitApplication({ ...enugu, adminWalletSignature: undefined }), 400);
+    await refuses(registry.submitApplication({ ...enugu, adminKeystore: (await newWallet(email, passphrase)).keystore }), 400);
+    const { reference } = await registry.submitApplication(enugu);
+    const reg = await actor(REGISTRAR);
+    const overview = await registry.registryOverview(reg);
+    expect(JSON.stringify(overview)).not.toContain(w.keystore.passphrase.ciphertext); // the registrar is never sent it
+    const app = overview.applications.find((a) => a.reference === reference)!;
+    const tx = await sign(REGISTRAR, "registerHospital", [app.plannedIdHash, app.adminWallet]);
+    await registry.confirmHospitalApproval(reg, app.id, tx);
+    const [row] = await db.select().from(t.users).where(eq(t.users.email, email));
+    expect(row.walletKeystore).toEqual(w.keystore);
+    const obinna = await actor(row.id);
+    expect([obinna.role, obinna.wallet, obinna.walletReady]).toEqual(["hospital_admin", w.address, true]);
+    const key = await openKeystore((await account.myKeystore(obinna)).keystore!, passphrase);
+    expect(privateKeyToAccount(key).address.toLowerCase()).toBe(w.address);
+  });
+
+  it("TC-WAL-07 seeded accounts open with the published demonstration passphrase; older databases are backfilled", async () => {
+    const ade = seededKey(ADE);
+    const ks = (await account.myKeystore(await actor(ADE))).keystore!;
+    expect(await openKeystore(ks, DEMO_WALLET_PASSPHRASE)).toBe(ade.privateKey);
+    expect(await openKeystore(ks, DEMO_RECOVERY_CODE, "recovery")).toBe(ade.privateKey);
+    // The seeded application approved in TC-FR9-01 carried a sealed wallet too.
+    const [hauwa] = await db.select().from(t.users).where(eq(t.users.email, "h.mohammed@prms.test"));
+    expect((await actor(hauwa.id)).walletReady).toBe(true);
+    // A database seeded before the built-in wallet existed: the keystores are missing.
+    await db.update(t.users).set({ walletKeystore: null }).where(inArray(t.users.id, [ADE, RAD]));
+    expect((await actor(ADE)).walletReady).toBe(false);
+    const res = await addMissingKeystores([ade, seededKey(RAD)]);
+    expect(res.sealed).toBe(2);
+    // Dr Bisi Ogun's wallet address was typed in by the administrator, so PRMS never had its key.
+    expect(res.withoutKey).toBeGreaterThan(0);
+    expect((await actor(ADE)).walletReady).toBe(true);
+    expect(await openKeystore((await account.myKeystore(await actor(RAD))).keystore!, DEMO_WALLET_PASSPHRASE)).toBe(seededKey(RAD).privateKey);
+    expect((await addMissingKeystores([ade, seededKey(RAD)])).sealed).toBe(0); // running it again changes nothing
   });
 });

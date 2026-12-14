@@ -83,7 +83,7 @@ export async function requestAccess(actor: Actor, patientId: string) {
   return { id, status: "PENDING" };
 }
 
-/** Called after the doctor has signed emergencyAccess in MetaMask. */
+/** Called after the doctor has signed emergencyAccess with the built-in wallet. */
 export async function confirmEmergencyAccess(actor: Actor, patientId: string, txHash: string) {
   requireRole(actor, "doctor");
   if (!actor.hospitalId || !actor.wallet) throw forbidden("You are not affiliated with a hospital.");
@@ -145,7 +145,7 @@ async function ownGrant(actor: Actor, grantId: string) {
   return row;
 }
 
-/** Called after the patient has signed grantAccess in MetaMask. */
+/** Called after the patient has signed grantAccess with the built-in wallet. */
 export async function confirmGrant(actor: Actor, grantId: string, txHash: string) {
   const { g, wallet } = await ownGrant(actor, grantId);
   if (g.status !== "PENDING") throw badRequest("This request has already been answered.");
@@ -166,7 +166,7 @@ export async function declineRequest(actor: Actor, grantId: string) {
   return { status: "DECLINED" };
 }
 
-/** Called after the patient has signed revokeAccess in MetaMask. */
+/** Called after the patient has signed revokeAccess with the built-in wallet. */
 export async function confirmRevoke(actor: Actor, grantId: string, txHash: string) {
   const { g, wallet } = await ownGrant(actor, grantId);
   if (g.status !== "GRANTED") throw badRequest("This access is not active.");

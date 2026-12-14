@@ -1,7 +1,9 @@
 # PRMS test scenarios
 
-59 test cases covering FR1–FR13 and the role boundaries. Every case uses the seeded data in `data/`.
-All accounts use the password `Prms@Demo2026`. Emails are in `data/users.json`.
+66 test cases covering FR1–FR13, the role boundaries and the built-in wallet. Every case uses the seeded data in
+`data/`. All accounts use the password `Prms@Demo2026`, and every seeded wallet opens with the wallet passphrase
+`prms-demo-wallet`. Emails are in `data/users.json`. Each case with an ID is also run automatically by `pnpm test`
+under the same ID.
 
 ## Who is who
 
@@ -27,7 +29,7 @@ Six more hospitals (C to H) each have one admin, one doctor, one nurse and one l
 | ID | Steps | Expected |
 |---|---|---|
 | TC-FR1-01 | Dr Okafor searches for Emeka Nwosu and requests access | History stays hidden; a PENDING row is written to `access_grants`; Emeka now sees two requests waiting (the seeded one from Dr Adebayo and this one) |
-| TC-FR1-02 | Emeka approves Dr Adebayo's request in MetaMask | Grant recorded on the contract; the row becomes GRANTED with a 24-hour expiry and moves to "active access" |
+| TC-FR1-02 | Emeka approves Dr Adebayo's request and enters the wallet passphrase | Grant recorded on the contract; the row becomes GRANTED with a 24-hour expiry and moves to "active access" |
 | TC-FR1-03 | Dr Adebayo opens the record | Timeline of 5 records is returned |
 | TC-FR1-04 | Emeka revokes; Dr Adebayo reloads the record | Access refused; revocation appears in the audit log |
 | TC-FR1-05 | Emeka declines Dr Okafor's request; Dr Okafor reloads | Request closed without a transaction; history stays hidden |
@@ -147,6 +149,27 @@ Hospital A is seeded with four laboratory departments (Haematology, Radiology, C
 | TC-FR13-03 | Kemi Afolabi turns on sharing for Chemical Pathology; Dr Bello reloads the order form | Chemical Pathology is now offered |
 | TC-FR13-04 | Kemi Afolabi calls the API to add a department to Hospital B, then requests the list of hospitals on the network | Both refused (403): she administers one hospital, and the network list belongs to the registrar |
 
+## Built-in wallet (threat model, section 5)
+
+| ID | Steps | Expected |
+|---|---|---|
+| TC-WAL-01 | Register a new patient at /register and complete the profile; on the Wallet page try `Blessing2026!`, then a few unrelated words, and **Create my wallet** | PRMS opens the Wallet page by itself and will not let the patient sign anything before the wallet exists. The meter rates `Blessing2026!` below Strong and the wallet is not made; the unrelated words are rated Strong. A recovery code is shown once, and Continue stays disabled until the box saying it was written down is ticked. The pill then shows **Wallet open** |
+| TC-WAL-02 | Dr Adebayo requests access to the new patient; the patient approves, first with a wrong passphrase, then the right one. Reload the page and approve another request | The prompt names the action; the wrong passphrase is refused and the request stays open; the grant is recorded and the explorer shows the patient's own address as the sender, with fees paid from test ETH sent by the PRMS relayer. After the reload the passphrase is asked for again |
+| TC-WAL-03 | Automated only (needs wallet balances set by hand on the local chain) | Top-ups go only to signing roles, only to a wallet that is low, at most once in 10 minutes per wallet and to at most 30 wallets a day |
+| TC-WAL-04 | On the Wallet page, **Forgot it? Use the recovery code**, then set a new passphrase | The old passphrase no longer opens the wallet; the new one does; the recovery code still works |
+| TC-WAL-05 | Kemi Afolabi adds a doctor and leaves the wallet out; the doctor signs in, replaces the temporary password and makes a wallet; Kemi verifies the doctor | Before the wallet exists the staff list shows "Waiting for first sign-in" and cannot verify; afterwards verification succeeds on the ledger |
+| TC-WAL-06 | Apply at /register-hospital, choosing the administrator's wallet passphrase in the form; the registrar approves | The recovery code is shown when the application is sent. After approval the administrator signs in and opens the wallet with that passphrase, with no further set-up |
+| TC-WAL-07 | Sign in as each seeded person who signs (Emeka, Dr Okafor, Kemi Afolabi, the registrar) and open the wallet | `prms-demo-wallet` opens every one; the recovery code `PRMS-2026-0000-0000-0000` also works |
+
+`scripts/wallet-browser-check.mjs` carries out the browser steps of TC-WAL-01, TC-WAL-02 and TC-WAL-04 to TC-WAL-07
+in Chrome or Edge, and checks the sender of each consent on the chain. It runs on a local copy only (the steps are at
+the top of the script). Afterwards, run `pnpm bootstrap` to give the demonstration wallets back `prms-demo-wallet`.
+
+`pnpm test` also runs security tests that have no manual steps: TC-TOK-01 to TC-TOK-10 (delegated laboratory
+tokens, [threat model](../docs/threat-model.md) section 3), TC-KEY-01 (the server runs with the relayer's key alone,
+section 4), TC-KS-01 to TC-KS-07 (sealing and opening a wallet keystore, and passphrase strength, section 5), TC-SEC-01 and
+TC-SEC-02 (the Content-Security-Policy, section 5), and TC-CR01 to TC-CR22 (one per contraindication rule, [traceability](../docs/rule-traceability.md)).
+
 ## Coverage
 
 | Requirement | Cases |
@@ -163,4 +186,5 @@ Hospital A is seeded with four laboratory departments (Haematology, Radiology, C
 | FR11 Laboratory routing | 3 |
 | FR12 Working hospital | 2 |
 | FR13 Departments | 4 |
-| **Total** | **59** |
+| Built-in wallet | 7 |
+| **Total** | **66** |

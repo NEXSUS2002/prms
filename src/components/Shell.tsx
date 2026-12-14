@@ -1,12 +1,11 @@
 import { Link, Outlet, useRouter } from "@tanstack/react-router";
-import { useState } from "react";
 import { authClient } from "~/lib/auth-client";
-import { call, messageOf } from "~/lib/call";
+import { call } from "~/lib/call";
 import { roleLabel, shortHash } from "~/lib/format";
-import { connectWallet, metaMaskAppLink, useWallet } from "~/lib/wallet";
+import { lockWallet, useWallet } from "~/lib/wallet";
 import { setWorkingHospital } from "~/server/api.functions";
 import { useMe, useSession } from "./session";
-import { Icon } from "./ui";
+import { Icon, WalletDialog } from "./ui";
 
 export type NavItem = { to: string; label: string; icon: string; exact?: boolean };
 
@@ -21,83 +20,47 @@ function Brand() {
   );
 }
 
-/** The wallet pill: shows whether MetaMask is on the right network and on the account bound to this user. */
+/** The wallet pill: whether the user's PRMS wallet is open in this tab. Opens the wallet page when clicked. */
 function WalletPill() {
   const me = useMe();
   const { chain } = useSession();
   const wallet = useWallet();
-  const [note, setNote] = useState<string | null>(null);
   const bound = me.user.wallet;
-  // Nurses and laboratory technicians never sign anything in MetaMask: the PRMS server records their entries and
-  // results on the ledger. Their pill only names the network, so a MetaMask that holds other accounts is no error.
+  // Nurses and laboratory technicians never sign anything: the PRMS server records their entries and results on the
+  // ledger. Their pill only names the network.
   if (me.user.role === "nurse" || me.user.role === "lab_technician") {
     return (
-      <span className="wallet" title="Your entries are recorded on the ledger by the PRMS server. You do not need to sign in MetaMask.">
+      <span className="wallet" title="Your entries are recorded on the ledger by the PRMS server. You do not need to sign anything.">
         <span className="dot" />
         {chain.chainName}
         {bound ? <span className="addr">· {shortHash(bound)}</span> : null}
       </span>
     );
   }
-  const onChain = wallet.chainId === chain.chainId;
-  // Ready when MetaMask shares the bound wallet with this site, even if another shared account is selected:
-  // every transaction names the bound wallet as the sender, and MetaMask signs with it.
-  const matches = Boolean(bound && wallet.accounts.includes(bound));
-  const state = !wallet.installed ? "none" : !wallet.account ? "disconnected" : !onChain ? "network" : !matches ? "account" : "ok";
-  if (state === "none") {
-    // A phone has no MetaMask extension. The MetaMask app's own browser provides the wallet instead, so link there.
-    const mobile = wallet.mobile;
-    return (
-      <a
-        className="wallet"
-        style={{ textDecoration: "none" }}
-        href={mobile ? metaMaskAppLink() : "https://metamask.io/download/"}
-        target={mobile ? undefined : "_blank"}
-        rel="noreferrer"
-        title={
-          mobile
-            ? "Continue in the MetaMask app's browser, where PRMS can reach your wallet. You will sign in to PRMS there again."
-            : "MetaMask was not found in this browser. Install the extension, then reload this page."
-        }
-      >
-        <span className="dot danger" />
-        {mobile ? "Open in MetaMask" : "MetaMask not found"}
-        {bound ? <span className="addr">· {shortHash(bound)}</span> : null}
-      </a>
-    );
-  }
-  const text = {
-    disconnected: "Connect wallet",
-    network: `Switch to ${chain.chainName}`,
-    account: "Choose account",
-    ok: chain.chainName,
+  const open = Boolean(bound && wallet.open === bound);
+  const state = !me.user.walletReady ? "setup" : open ? "open" : "locked";
+  const text = { setup: "Set up wallet", open: "Wallet open", locked: "Wallet locked" }[state];
+  const hint = {
+    setup: "This account's wallet is not set up in PRMS yet. Click to set it up.",
+    open: `Your wallet ${bound} is open in this tab. It locks itself after 15 minutes without use. Click to lock it now.`,
+    locked: "Your wallet is locked. PRMS asks for your wallet passphrase when you next sign.",
   }[state];
-  const hint =
-    state === "account" && bound
-      ? `MetaMask has not shared ${shortHash(bound)} with PRMS yet. Click, then tick that account in MetaMask.`
-      : bound
-        ? `Bound wallet ${bound}`
-        : "No wallet bound";
   return (
-    <button
-      type="button"
+    <Link
       className="wallet"
-      style={{ cursor: state === "ok" ? "default" : "pointer" }}
-      title={note ?? hint}
-      onClick={async () => {
-        if (state === "ok") return;
-        try {
-          await connectWallet(chain, bound);
-          setNote(null);
-        } catch (e) {
-          setNote(messageOf(e));
-        }
+      style={{ textDecoration: "none" }}
+      to="/wallet"
+      title={hint}
+      onClick={(e) => {
+        if (state !== "open") return;
+        e.preventDefault();
+        lockWallet();
       }}
     >
-      <span className={`dot ${state === "ok" ? "" : state === "account" ? "danger" : "warn"}`} />
+      <span className={`dot ${state === "open" ? "" : state === "setup" ? "danger" : "warn"}`} />
       {text}
       {bound ? <span className="addr">· {shortHash(bound)}</span> : null}
-    </button>
+    </Link>
   );
 }
 
@@ -133,6 +96,7 @@ export function Shell({ nav }: { nav: NavItem[] }) {
   const hospitalSuspended = me.working?.hospitalStatus === "SUSPENDED";
   const where = me.working?.hospitalName ?? (me.user.role === "registrar" ? "Network registry" : "My health record");
   const signOut = async () => {
+    lockWallet();
     await authClient.signOut();
     await router.invalidate();
     await router.navigate({ to: "/" });
@@ -200,6 +164,7 @@ export function Shell({ nav }: { nav: NavItem[] }) {
               </div>
             ) : null}
             <Outlet />
+            <WalletDialog />
           </main>
         </div>
       </div>

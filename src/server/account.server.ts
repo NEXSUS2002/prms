@@ -1,20 +1,21 @@
-// Patient self-registration, wallet binding and password changes.
+// Patient self-registration, the built-in wallet and password changes.
 import { hashPassword, verifyPassword } from "better-auth/crypto";
-import { and, eq, ne } from "drizzle-orm";
-import { verifyMessage } from "viem";
+import { and, eq, gt, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { formatEther, verifyMessage, type Hex } from "viem";
 import { db } from "~/db/index.server";
-import { accounts, patients, sessions, users } from "~/db/schema";
+import { accounts, gasTopUps, patients, sessions, users } from "~/db/schema";
 import { DIAGNOSES, DRUGS } from "~/lib/catalogue";
+import { bindingMessage, keystoreMessage, keystoreProblem, type Keystore } from "~/lib/keystore";
 import { BLOOD_GROUPS, GENOTYPES } from "~/lib/format";
 import { type Actor, requireRole } from "./actor.server";
-import { publicChainConfig } from "./chain.server";
+import { chain, publicChainConfig, relayerAddress, relayTransfer } from "./chain.server";
 import { badRequest, isAddress, lower, newId, nextCode, sha256 } from "./util.server";
 
-export const bindingMessage = (email: string) => `PRMS wallet binding\nAccount: ${email}\nI confirm that this wallet belongs to me.`;
+export { bindingMessage };
 
 export function describeActor(actor: Actor) {
   return {
-    user: { id: actor.userId, name: actor.name, email: actor.email, role: actor.role, wallet: actor.wallet, licenseNo: actor.licenseNo, mustChangePassword: actor.mustChangePassword },
+    user: { id: actor.userId, name: actor.name, email: actor.email, role: actor.role, wallet: actor.wallet, walletReady: actor.walletReady, licenseNo: actor.licenseNo, mustChangePassword: actor.mustChangePassword },
     patientId: actor.patientId,
     affiliations: actor.affiliations,
     hospitalId: actor.hospitalId,
@@ -42,17 +43,103 @@ export async function completePatientProfile(actor: Actor, input: { dateOfBirth:
   return { patientId: id, code };
 }
 
-/** Binds a wallet to the account after checking a signature made with that wallet. */
-export async function bindWallet(actor: Actor, input: { address: string; signature: string }) {
+// ---------------------------------------------------------------- the built-in wallet
+async function signedBy(address: string, message: string, signature: string) {
+  return verifyMessage({ address: address as Hex, message, signature: signature as Hex }).catch(() => false);
+}
+
+/**
+ * Sets up the user's wallet. The browser makes the key (or the user brings an existing one), seals it with the
+ * wallet passphrase, and sends the address, the sealed keystore and a signature of the binding message made with the
+ * key. The server checks the signature, so the address is proven to be the user's, and stores the keystore, which
+ * it cannot open. A wallet already bound to the account (a seeded user's, say) is accepted only with its own key.
+ */
+export async function createWallet(actor: Actor, input: { address: string; signature: string; keystore: Keystore }) {
   if (!isAddress(input.address)) throw badRequest("That is not a wallet address.");
   const address = lower(input.address);
-  if (actor.wallet && actor.wallet !== address) throw badRequest("Your account is already bound to a different wallet. Switch MetaMask to that account.");
-  const valid = await verifyMessage({ address: input.address as `0x${string}`, message: bindingMessage(actor.email), signature: input.signature as `0x${string}` }).catch(() => false);
-  if (!valid) throw badRequest("The signature does not match that wallet.");
+  const problem = keystoreProblem(input.keystore);
+  if (problem) throw badRequest(problem);
+  if (input.keystore.address !== address) throw badRequest("The keystore belongs to a different wallet.");
+  if (actor.wallet && actor.wallet !== address) throw badRequest("Your account is bound to a different wallet. Bring the key of that wallet instead.");
+  if (actor.walletReady) throw badRequest("Your wallet is already set up. Change its passphrase on the wallet page instead.");
+  if (!(await signedBy(address, bindingMessage(actor.email), input.signature))) throw badRequest("The signature does not match that wallet.");
   const [taken] = await db.select({ id: users.id }).from(users).where(eq(users.publicKey, address));
   if (taken && taken.id !== actor.userId) throw badRequest("That wallet is already bound to another account.");
-  await db.update(users).set({ publicKey: address, updatedAt: new Date() }).where(eq(users.id, actor.userId));
-  return { wallet: address };
+  await db.update(users).set({ publicKey: address, walletKeystore: input.keystore, updatedAt: new Date() }).where(eq(users.id, actor.userId));
+  return { wallet: address, gas: await topUp(actor.userId, actor.role, address) };
+}
+
+/** The user's own sealed keystore, so the wallet can be opened on this device. Nobody else's is ever returned. */
+export async function myKeystore(actor: Actor) {
+  const [u] = await db.select({ keystore: users.walletKeystore }).from(users).where(eq(users.id, actor.userId));
+  return { keystore: u?.keystore ?? null };
+}
+
+/** Stores the keystore sealed under a new passphrase. The signature proves the browser opened the wallet to do it. */
+export async function replaceKeystore(actor: Actor, input: { keystore: Keystore; signature: string }) {
+  if (!actor.wallet || !actor.walletReady) throw badRequest("Set up your wallet first.");
+  const problem = keystoreProblem(input.keystore);
+  if (problem) throw badRequest(problem);
+  if (input.keystore.address !== actor.wallet) throw badRequest("The keystore belongs to a different wallet.");
+  const [{ current }] = await db.select({ current: users.walletKeystore }).from(users).where(eq(users.id, actor.userId));
+  // Only the passphrase copy changes: the recovery copy is kept as it is, so the recovery code still works.
+  if (JSON.stringify(input.keystore.recovery) !== JSON.stringify(current?.recovery)) throw badRequest("The recovery part of the keystore cannot be changed.");
+  if (!(await signedBy(actor.wallet, keystoreMessage(actor.email, input.keystore), input.signature))) throw badRequest("The signature does not match your wallet.");
+  await db.update(users).set({ walletKeystore: input.keystore, updatedAt: new Date() }).where(eq(users.id, actor.userId));
+  return { wallet: actor.wallet };
+}
+
+// Transaction fees. Patients, doctors, administrators and the registrar sign transactions from their own wallets, and
+// each transaction costs a little test ETH. The server sends a small amount when a wallet runs low, so nobody has to
+// find a faucet. Nurses and laboratory technicians never sign, so they are not funded.
+const SIGNING_ROLES = ["patient", "doctor", "hospital_admin", "registrar"];
+const TOP_UP_GAP_MS = 10 * 60_000; // at most one top-up per wallet every 10 minutes
+const TOP_UPS_PER_WALLET_PER_DAY = 5;
+const TOP_UPS_PER_DAY = 30; // across the whole network
+const MAX_TOP_UP = 10n ** 16n; // 0.01 ETH
+
+export async function ensureGas(actor: Actor) {
+  if (!actor.wallet) throw badRequest("Set up your wallet first.");
+  return topUp(actor.userId, actor.role, actor.wallet);
+}
+
+async function topUp(userId: string, role: string, address: string): Promise<{ funded: boolean; eth?: string; note?: string }> {
+  if (!SIGNING_ROLES.includes(role)) return { funded: false };
+  try {
+    const { publicClient } = chain();
+    const [balance, gasPrice, relayerBalance] = await Promise.all([
+      publicClient.getBalance({ address: address as Hex }),
+      publicClient.getGasPrice(),
+      publicClient.getBalance({ address: relayerAddress() }),
+    ]);
+    if (balance >= gasPrice * 150_000n) return { funded: false }; // enough for about two consent transactions
+    const amount = gasPrice * 600_000n < MAX_TOP_UP ? gasPrice * 600_000n : MAX_TOP_UP;
+    // The server keeps enough for its own work (anchoring records and results) before it gives any away.
+    if (relayerBalance < amount + gasPrice * 2_000_000n) return { funded: false, note: "The PRMS server is low on test ETH, so it could not send any to your wallet." };
+    // Every top-up is a row, so the caps count top-ups (not wallets): one account cannot collect one every 10 minutes.
+    const dayAgo = new Date(Date.now() - 24 * 3600_000);
+    const [{ all, mine }] = await db
+      .select({ all: sql<number>`count(*)::int`, mine: sql<number>`(count(*) filter (where ${gasTopUps.userId} = ${userId}))::int` })
+      .from(gasTopUps)
+      .where(gt(gasTopUps.createdAt, dayAgo));
+    if (all >= TOP_UPS_PER_DAY) return { funded: false, note: "PRMS has sent its daily allowance of test ETH. Try again tomorrow." };
+    if (mine >= TOP_UPS_PER_WALLET_PER_DAY) return { funded: false, note: `PRMS has sent your wallet test ETH ${mine} times today. Try again tomorrow.` };
+    // Claimed in one statement, so two requests at the same moment cannot both send ETH.
+    const claimed = await db
+      .update(users)
+      .set({ gasFundedAt: new Date() })
+      .where(and(eq(users.id, userId), or(isNull(users.gasFundedAt), lt(users.gasFundedAt, new Date(Date.now() - TOP_UP_GAP_MS)))))
+      .returning({ id: users.id });
+    if (!claimed.length) return { funded: false, note: "PRMS sent your wallet test ETH a few minutes ago." };
+    // Recorded before it is sent, and kept even if sending fails: a transfer that might have gone out still counts.
+    const id = newId("gas");
+    await db.insert(gasTopUps).values({ id, userId, wallet: address, amountWei: amount.toString() });
+    const txHash = await relayTransfer(address as Hex, amount);
+    await db.update(gasTopUps).set({ txHash }).where(eq(gasTopUps.id, id));
+    return { funded: true, eth: formatEther(amount) };
+  } catch {
+    return { funded: false, note: "PRMS could not send test ETH to your wallet just now." };
+  }
 }
 
 export const catalogues = () => ({ drugs: DRUGS, diagnoses: DIAGNOSES });

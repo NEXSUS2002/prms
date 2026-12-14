@@ -1,190 +1,175 @@
-// MetaMask in the browser: connect, switch to the right network, sign and send contract calls.
-import { useEffect, useState } from "react";
-import { createPublicClient, createWalletClient, custom, defineChain, http, stringToHex, type Hex } from "viem";
+// The built-in wallet in the browser: make a wallet, open it with the wallet passphrase, sign and send contract calls.
+// The key is made here and sealed here (see keystore.ts). Once opened, it is kept in this tab's memory only, and is
+// forgotten after 15 minutes without use, on sign-out, or when the tab is closed or reloaded. The server stores the
+// sealed keystore, never the key or the passphrase.
+import { useSyncExternalStore } from "react";
+import { createPublicClient, createWalletClient, defineChain, http, type Hex } from "viem";
+import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { prmsAbi } from "~/chain/abi";
+import { call } from "~/lib/call";
+import { changePassphrase, createKeystore, keystoreMessage, newRecoveryCode, openKeystore, type Keystore } from "~/lib/keystore";
+import { ensureGas, getMyKeystore, replaceWalletKeystore } from "~/server/api.functions";
 
 export type ChainConfig = { chain: string; chainId: number; chainName: string; rpcUrl: string; explorer: string; contractAddress: string };
 
-type Eip1193 = {
-  request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
-  on?: (event: string, handler: (...args: unknown[]) => void) => void;
-  removeListener?: (event: string, handler: (...args: unknown[]) => void) => void;
+const IDLE_LOCK_MS = 15 * 60_000;
+
+/** What a signing request is for, in words, so the passphrase prompt says what the user is agreeing to. */
+const ACTIONS: Record<string, string> = {
+  grantAccess: "Give this doctor access to your record for 24 hours",
+  revokeAccess: "Withdraw this doctor's access to your record",
+  emergencyAccess: "Open this patient's record without consent (Glass-Break). This is recorded on the ledger and the patient is told.",
+  verifyPractitioner: "Record on the ledger that this practitioner is licensed and works at your hospital",
+  suspendPractitioner: "Suspend this practitioner at your hospital",
+  registerHospital: "Admit this hospital to the PRMS network",
+  setHospitalActive: "Change this hospital's standing on the network",
 };
 
-function provider(): Eip1193 {
-  const eth = (globalThis as unknown as { ethereum?: Eip1193 }).ethereum;
-  if (!eth) {
-    throw new Error(
-      isMobileBrowser()
-        ? 'This phone browser cannot reach MetaMask. Tap "Open in MetaMask" at the top of the page and continue in the MetaMask app.'
-        : "MetaMask was not found. Install the MetaMask extension, then reload this page.",
-    );
+type UnlockRequest = { action: string; resolve: (account: PrivateKeyAccount) => void; reject: (e: Error) => void };
+type WalletState = {
+  /** the address of the open wallet, or null while it is locked */
+  open: string | null;
+  /** set while a page is waiting for the user to enter the passphrase */
+  request: { action: string } | null;
+};
+
+// ---------------------------------------------------------------- state shared by every component of the tab
+let key: PrivateKeyAccount | null = null;
+let pending: UnlockRequest | null = null;
+let timer: ReturnType<typeof setTimeout> | null = null;
+let state: WalletState = { open: null, request: null };
+const LOCKED: WalletState = { open: null, request: null };
+const listeners = new Set<() => void>();
+const emit = (next: Partial<WalletState>) => {
+  state = { ...state, ...next };
+  listeners.forEach((l) => l());
+};
+
+/** The wallet's state for a component: whether it is open, and whether a passphrase is being asked for. */
+export function useWallet(): WalletState {
+  return useSyncExternalStore(
+    (l) => (listeners.add(l), () => listeners.delete(l)),
+    () => state,
+    () => LOCKED,
+  );
+}
+
+function keepOpen(account: PrivateKeyAccount) {
+  key = account;
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(lockWallet, IDLE_LOCK_MS);
+  emit({ open: account.address.toLowerCase() });
+}
+
+/** Forgets the open key. Called on sign-out, by the Lock button, and after 15 minutes without use. */
+export function lockWallet() {
+  key = null;
+  if (timer) clearTimeout(timer);
+  timer = null;
+  emit({ open: null });
+}
+
+/** The open wallet's account, or, while it is locked, a request for the passphrase that the wallet dialog answers. */
+function openAccount(boundWallet: string | null, action: string): Promise<PrivateKeyAccount> {
+  if (!boundWallet) return Promise.reject(new Error("Set up your wallet first: open the Wallet page."));
+  if (key && key.address.toLowerCase() === boundWallet.toLowerCase()) {
+    keepOpen(key);
+    return Promise.resolve(key);
   }
-  return eth;
+  lockWallet();
+  pending?.reject(new Error("Another signing request replaced this one."));
+  return new Promise((resolve, reject) => {
+    pending = { action, resolve, reject };
+    emit({ request: { action } });
+  });
 }
 
-export const hasWallet = () => typeof window !== "undefined" && Boolean((window as unknown as { ethereum?: unknown }).ethereum);
-
-/** True on a phone or tablet, where MetaMask is an app rather than a browser extension. */
-export function isMobileBrowser(): boolean {
-  if (typeof navigator === "undefined") return false;
-  const ua = navigator.userAgent;
-  // iPadOS presents itself as a Mac; its touch screen gives it away.
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+async function myKeystore(): Promise<Keystore> {
+  const { keystore } = await call(getMyKeystore());
+  if (!keystore) throw new Error("This account's wallet is not set up in PRMS yet. Open the Wallet page and bring in its key.");
+  return keystore;
 }
+
+/** Answers the pending request with the passphrase. A wrong passphrase throws, and the request stays open to try again. */
+export async function submitPassphrase(passphrase: string) {
+  if (!pending) return;
+  const account = privateKeyToAccount(await openKeystore(await myKeystore(), passphrase));
+  keepOpen(account);
+  const done = pending;
+  pending = null;
+  emit({ request: null });
+  done.resolve(account);
+}
+
+export function cancelUnlock() {
+  pending?.reject(new Error("You closed the wallet without signing. Nothing was changed."));
+  pending = null;
+  emit({ request: null });
+}
+
+/** Opens the wallet from the wallet page, without a signing request. */
+export async function unlockWallet(passphrase: string) {
+  keepOpen(privateKeyToAccount(await openKeystore(await myKeystore(), passphrase)));
+}
+
+// ---------------------------------------------------------------- making a wallet
+export type NewWallet = { address: string; signature: string; keystore: Keystore; recoveryCode: string };
 
 /**
- * A link that opens this page inside the MetaMask app's own browser. MetaMask provides the wallet to pages there
- * just as the extension does on a computer, so PRMS works unchanged. Without the app, MetaMask's page offers to install it.
- * Format from MetaMask's documentation: https://link.metamask.io/dapp/{address without https://}.
+ * Makes a wallet in this browser (or seals a key the user already has), and signs the binding message with it.
+ * The caller sends address, signature and keystore to the server, and shows the recovery code to the user once.
  */
-export function metaMaskAppLink(): string {
-  if (typeof window === "undefined") return "https://link.metamask.io/";
-  return `https://link.metamask.io/dapp/${window.location.host}${window.location.pathname}`;
+export async function makeWallet(passphrase: string, bindingMessage: string, existingKey?: string): Promise<NewWallet & { account: PrivateKeyAccount }> {
+  const raw = existingKey?.trim();
+  const privateKey = (raw ? (raw.startsWith("0x") ? raw : "0x" + raw) : generatePrivateKey()) as Hex;
+  if (!/^0x[0-9a-fA-F]{64}$/.test(privateKey)) throw new Error("A private key is 64 hexadecimal characters, with or without 0x in front.");
+  const account = privateKeyToAccount(privateKey);
+  const recoveryCode = newRecoveryCode();
+  const keystore = await createKeystore(privateKey, passphrase, recoveryCode);
+  const signature = await account.signMessage({ message: bindingMessage });
+  return { address: account.address.toLowerCase(), signature, keystore, recoveryCode, account };
 }
 
+/** Keeps a wallet that was just made open, so the user is not asked for the passphrase they have just chosen. */
+export const keepNewWalletOpen = (w: { account: PrivateKeyAccount }) => keepOpen(w.account);
+
+/** Seals the key under a new passphrase, after opening it with the current passphrase or with the recovery code. */
+export async function changeWalletPassphrase(email: string, secret: string, via: "passphrase" | "recovery", newPassphrase: string) {
+  const current = await myKeystore();
+  const privateKey = await openKeystore(current, secret, via);
+  const keystore = await changePassphrase(current, privateKey, newPassphrase);
+  const account = privateKeyToAccount(privateKey);
+  const signature = await account.signMessage({ message: keystoreMessage(email, keystore) });
+  await call(replaceWalletKeystore({ data: { keystore, signature } }));
+  keepOpen(account);
+}
+
+// ---------------------------------------------------------------- signing contract calls
 const viemChain = (cfg: ChainConfig) =>
   defineChain({ id: cfg.chainId, name: cfg.chainName, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [cfg.rpcUrl] } } });
 
-export async function ensureChain(cfg: ChainConfig) {
-  const eth = provider();
-  const hexId = "0x" + cfg.chainId.toString(16);
-  const current = (await eth.request({ method: "eth_chainId" })) as string;
-  if (current?.toLowerCase() === hexId) return;
-  try {
-    await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hexId }] });
-  } catch (e) {
-    // 4902: MetaMask does not know this network yet, so add it.
-    if ((e as { code?: number }).code !== 4902) throw new Error(`Switch MetaMask to the ${cfg.chainName} network to continue.`);
-    await eth.request({
-      method: "wallet_addEthereumChain",
-      params: [{ chainId: hexId, chainName: cfg.chainName, rpcUrls: [cfg.rpcUrl], nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, blockExplorerUrls: cfg.explorer ? [cfg.explorer] : undefined }],
-    });
-  }
-}
-
-const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-
-/**
- * The accounts MetaMask lets this site use, most recently selected first.
- * MetaMask shares only the accounts that were ticked when the site was connected. An account imported or
- * selected later is not shared until the user adds it, however it is selected inside MetaMask.
- */
-async function sharedAccounts(ask: boolean): Promise<string[]> {
-  const accounts = (await provider().request({ method: ask ? "eth_requestAccounts" : "eth_accounts" })) as string[];
-  return (accounts ?? []).map((a) => a.toLowerCase());
-}
-
-/**
- * Connects MetaMask and puts it on the right network. When the signed-in user has a bound wallet that MetaMask
- * has not shared with this site, MetaMask's account picker is opened so the user can tick it. Returns the
- * bound wallet when it is shared, otherwise the account MetaMask selected.
- */
-export async function connectWallet(cfg: ChainConfig, boundWallet?: string | null): Promise<string> {
-  const bound = boundWallet?.toLowerCase() ?? null;
-  let accounts = await sharedAccounts(true);
-  if (bound && !accounts.includes(bound)) {
-    try {
-      // Re-opens the "choose accounts" window even for a site that is already connected.
-      await provider().request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] });
-      accounts = await sharedAccounts(false);
-    } catch (e) {
-      if ((e as { code?: number }).code === 4001) throw new Error("You closed MetaMask without choosing an account.");
-      // A wallet without wallet_requestPermissions: the message from activeAccount() explains what to do.
-    }
-  }
-  if (!accounts.length) throw new Error("No account was selected in MetaMask.");
-  await ensureChain(cfg);
-  return bound && accounts.includes(bound) ? bound : accounts[0];
-}
-
-/** Makes sure MetaMask is on the right network and can sign with the wallet bound to the signed-in account. */
-async function activeAccount(cfg: ChainConfig, boundWallet: string | null): Promise<Hex> {
-  const account = await connectWallet(cfg, boundWallet);
-  if (boundWallet && account !== boundWallet.toLowerCase()) {
-    throw new Error(
-      `MetaMask has not shared ${short(boundWallet)}, the wallet bound to this PRMS account. In MetaMask, open the account list, ` +
-        `select that account (import it first if it is not there) and connect it to this site. Then try again.`,
-    );
-  }
-  return account as Hex;
-}
-
 function explain(e: unknown): Error {
-  const err = e as { code?: number; shortMessage?: string; message?: string; cause?: { code?: number; reason?: string; shortMessage?: string } };
-  if (err.code === 4001 || err.cause?.code === 4001 || /User rejected|denied/i.test(err.message ?? "")) return new Error("You cancelled the request in MetaMask. Nothing was changed.");
-  const reason = err.cause?.reason ?? /reverted with reason string '([^']+)'/.exec(err.message ?? "")?.[1];
-  if (reason) return new Error(`The ledger refused: ${reason}.`);
-  if (/insufficient funds/i.test(err.message ?? "")) return new Error("This wallet has no test ETH to pay for the transaction.");
-  return new Error(err.shortMessage ?? err.message ?? "The wallet request failed.");
+  const err = e as { shortMessage?: string; message?: string; cause?: { reason?: string } };
+  const reason = err.cause?.reason ?? /reverted with reason string '([^']+)'/.exec(err.message ?? "")?.[1] ?? /reverted with the following reason:\s*([^\n]+)/.exec(err.message ?? "")?.[1];
+  if (reason) return new Error(`The ledger refused: ${reason.trim()}.`);
+  if (/insufficient funds/i.test(err.message ?? "")) return new Error("Your wallet has no test ETH for the transaction fee, and PRMS could not send any just now. Try again in a few minutes.");
+  return new Error(err.shortMessage ?? err.message ?? "The transaction could not be sent.");
 }
 
-/** Signs and sends one call to the PRMS contract from the user's wallet, and returns the transaction hash. */
+/**
+ * Signs and sends one call to the PRMS contract from the user's own wallet, and returns the transaction hash.
+ * The call is simulated first, so a call the contract would refuse is explained before anything is spent.
+ */
 export async function sendContractTx(cfg: ChainConfig, boundWallet: string | null, functionName: string, args: unknown[]): Promise<string> {
   if (!cfg.contractAddress) throw new Error("The smart contract has not been deployed yet. Run `pnpm contract:deploy`.");
-  const account = await activeAccount(cfg, boundWallet);
+  const account = await openAccount(boundWallet, ACTIONS[functionName] ?? functionName);
   const chain = viemChain(cfg);
-  const wallet = createWalletClient({ chain, transport: custom(provider()), account });
-  const reader = createPublicClient({ chain, transport: http(cfg.rpcUrl) });
+  const contract = { address: cfg.contractAddress as Hex, abi: prmsAbi, functionName: functionName as never, args: args as never };
   try {
-    // Simulate first, so a call the contract would reject is explained before MetaMask opens.
-    await reader.simulateContract({ address: cfg.contractAddress as Hex, abi: prmsAbi, functionName: functionName as never, args: args as never, account });
-    return await wallet.writeContract({ address: cfg.contractAddress as Hex, abi: prmsAbi, functionName: functionName as never, args: args as never });
+    await createPublicClient({ chain, transport: http(cfg.rpcUrl) }).simulateContract({ ...contract, account });
+    await call(ensureGas()).catch(() => undefined); // tops the wallet up with test ETH when it runs low
+    return await createWalletClient({ chain, transport: http(cfg.rpcUrl), account }).writeContract(contract);
   } catch (e) {
     throw explain(e);
   }
-}
-
-export async function signBinding(cfg: ChainConfig, boundWallet: string | null, message: string): Promise<{ address: string; signature: string }> {
-  const account = await activeAccount(cfg, boundWallet);
-  try {
-    const signature = (await provider().request({ method: "personal_sign", params: [stringToHex(message), account] })) as string;
-    return { address: account, signature };
-  } catch (e) {
-    throw explain(e);
-  }
-}
-
-type WalletState = {
-  /** the account MetaMask has selected, if it is shared with this site */
-  account: string | null;
-  /** every account MetaMask shares with this site; PRMS can sign with any of them */
-  accounts: string[];
-  chainId: number | null;
-  installed: boolean;
-  /** a phone or tablet: without MetaMask here, the way in is the MetaMask app's browser */
-  mobile: boolean;
-};
-
-/** The accounts and network MetaMask offers this site right now, kept up to date. */
-export function useWallet() {
-  // `mobile` starts false and is set after the first render, so the page the server sends matches the first render here.
-  const [state, setState] = useState<WalletState>({ account: null, accounts: [], chainId: null, installed: false, mobile: false });
-  useEffect(() => {
-    const mobile = isMobileBrowser();
-    if (!hasWallet()) {
-      setState((s) => ({ ...s, mobile }));
-      return;
-    }
-    const eth = provider();
-    let live = true;
-    const refresh = async () => {
-      try {
-        const accounts = await sharedAccounts(false);
-        const chainId = parseInt((await eth.request({ method: "eth_chainId" })) as string, 16);
-        if (live) setState({ account: accounts[0] ?? null, accounts, chainId, installed: true, mobile });
-      } catch {
-        if (live) setState({ account: null, accounts: [], chainId: null, installed: true, mobile });
-      }
-    };
-    refresh();
-    eth.on?.("accountsChanged", refresh);
-    eth.on?.("chainChanged", refresh);
-    return () => {
-      live = false;
-      eth.removeListener?.("accountsChanged", refresh);
-      eth.removeListener?.("chainChanged", refresh);
-    };
-  }, []);
-  return state;
 }

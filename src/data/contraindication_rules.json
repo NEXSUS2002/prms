@@ -1,349 +1,435 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "primary_source": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
+  "edition_note": "Every rule is tied to this edition. A new edition must be audited again before these rules are relied on.",
+  "method": "docs/rule-traceability.md",
   "rules": [
     {
       "id": "CR01",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "propranolol",
-        "atenolol",
-        "bisoprolol",
-        "carvedilol"
-      ],
-      "diagnoses": [
-        "asthma"
-      ],
+      "drugs": ["propranolol", "atenolol", "bisoprolol", "carvedilol"],
+      "drug_classes": ["beta_blocker"],
+      "diagnoses": ["asthma"],
       "action": "BLOCK",
       "reason": "Beta-blockers can precipitate severe bronchospasm in patients with asthma.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 18,
+        "pdf_page": 44,
+        "chapter": "Chapter 1: Cardiovascular System Disorders",
+        "section": "Hypertension",
+        "subheading": "Notable Adverse Drug Reactions, Contraindications and Caution",
         "statement": "Do not use beta blockers in asthmatics and heart failure"
-      }
+      },
+      "interpretation": "Class statement: 'beta blockers' is expanded to every systemic beta-blocker in the drug catalogue (class beta_blocker); timolol eye drops have their own rule, CR02. Heart failure is not in the diagnosis catalogue, so only the asthma part is encoded.",
+      "audit_statements": ["S010"]
     },
     {
       "id": "CR02",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "timolol"
-      ],
-      "diagnoses": [
-        "asthma",
-        "heart_block"
-      ],
+      "drugs": ["timolol"],
+      "diagnoses": ["asthma", "heart_block"],
       "action": "BLOCK",
       "reason": "Timolol eye drops are absorbed systemically and are contraindicated in asthma and heart block.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 123,
-        "statement": "Timoptol is contraindicated in Asthmatics and patients with heart block"
-      }
+        "pdf_page": 149,
+        "chapter": "Chapter 6: Eye Disorders",
+        "section": "Glaucoma",
+        "subheading": "Contraindications",
+        "statement": "Timoptol is contraindicated in Asthmatics and patients with heart block."
+      },
+      "interpretation": "Timoptol is a brand of timolol. Both conditions are encoded.",
+      "audit_statements": ["S096"]
     },
     {
       "id": "CR03",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "acetylsalicylic_acid",
-        "ibuprofen",
-        "diclofenac",
-        "naproxen"
-      ],
-      "diagnoses": [
-        "peptic_ulcer_disease"
-      ],
+      "drugs": ["acetylsalicylic_acid", "ibuprofen", "diclofenac", "naproxen"],
+      "drug_classes": ["nsaid"],
+      "diagnoses": ["peptic_ulcer_disease"],
       "action": "BLOCK",
       "reason": "NSAIDs cause gastrointestinal bleeding and must not be given in peptic ulcer disease.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 71,
-        "statement": "Aspirin and other NSAIDs ... Do not prescribe for patients with peptic ulcer disease"
-      }
+        "pdf_page": 97,
+        "chapter": "Chapter 3: Dental and Oral Disorders",
+        "section": "Pulpitis",
+        "subheading": "Notable Adverse Drug Reactions, Contraindications and Caution",
+        "statement": "Aspirin and other NSAIDs … Do not prescribe for patients with peptic ulcer disease"
+      },
+      "interpretation": "Class statement: 'Aspirin and other NSAIDs' is expanded to every NSAID in the drug catalogue (class nsaid). The peptic ulcer section (page 141) gives the same advice.",
+      "audit_statements": ["S052", "S115"]
     },
     {
       "id": "CR04",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "lisinopril",
-        "enalapril",
-        "losartan",
-        "valsartan"
-      ],
-      "diagnoses": [
-        "pregnancy"
-      ],
+      "drugs": ["lisinopril", "enalapril", "losartan", "valsartan"],
+      "drug_classes": ["ace_inhibitor", "arb"],
+      "diagnoses": ["pregnancy"],
       "action": "BLOCK",
       "reason": "ACE inhibitors and ARBs are teratogenic.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 18,
-        "statement": "ACEI and ARB are teratogenic, contraindicated in pregnancy"
-      }
+        "pdf_page": 44,
+        "chapter": "Chapter 1: Cardiovascular System Disorders",
+        "section": "Hypertension",
+        "subheading": "Notable Adverse Drug Reactions, Contraindications and Caution",
+        "statement": "ACEI and ARB are teratogenic, contraindicated in pregnancy and to be used with caution in women in reproductive age group."
+      },
+      "interpretation": "Class statement: 'ACEI and ARB' is expanded to classes ace_inhibitor and arb. The caution for women of reproductive age is advice, not a prohibition, and is not encoded.",
+      "audit_statements": ["S011"]
     },
     {
       "id": "CR05",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "warfarin"
-      ],
-      "diagnoses": [
-        "pregnancy"
-      ],
+      "drugs": ["warfarin"],
+      "diagnoses": ["pregnancy"],
       "action": "BLOCK",
-      "reason": "Warfarin is teratogenic; heparin is the safer anticoagulant in pregnancy.",
+      "reason": "Warfarin is teratogenic and must not be used in pregnancy.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
-        "printed_page": 432,
-        "statement": "Heparin safer in pregnancy; warfarin is teratogenic"
-      }
+        "printed_page": 318,
+        "pdf_page": 343,
+        "chapter": "Chapter 14: Rheumatic and Musculoskeletal Disorders",
+        "section": "Antiphospholipid Syndrome",
+        "subheading": "Drug Treatment",
+        "statement": "Tabs warfarin INR target 2 - 3 if single event; INR 3 - 4 if recurrent venous thrombosis. NOT TO BE USED IN PREGNANCY because of teratogenicity"
+      },
+      "interpretation": "Corrected in version 1.1: version 1.0 cited page 432, which does not exist in this edition (the last printed page is 404), and paraphrased the text. Encoded as written.",
+      "audit_statements": ["S213"]
     },
     {
       "id": "CR06",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "sodium_valproate"
-      ],
-      "diagnoses": [
-        "pregnancy"
-      ],
+      "drugs": ["sodium_valproate"],
+      "diagnoses": ["pregnancy"],
       "action": "BLOCK",
       "reason": "Valproate carries a risk of spina bifida in the foetus.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 45,
+        "pdf_page": 71,
+        "chapter": "Chapter 2: Central Nervous System Disorders",
+        "section": "Seizures/Epilepsies",
+        "subheading": "Notable Adverse Drug Reactions, Contraindications and Caution",
         "statement": "Valproate is contraindicated in pregnant women because of risk of spina bifida"
-      }
+      },
+      "interpretation": "'Valproate' is read as sodium valproate, the only valproate in the drug catalogue.",
+      "audit_statements": ["S032"]
     },
     {
       "id": "CR07",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "metronidazole"
-      ],
-      "diagnoses": [
-        "pregnancy"
-      ],
+      "drugs": ["metronidazole"],
+      "diagnoses": ["pregnancy"],
       "action": "BLOCK",
       "reason": "Metronidazole is contraindicated in pregnancy.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 69,
+        "pdf_page": 95,
+        "chapter": "Chapter 3: Dental and Oral Disorders",
+        "section": "Periodontitis",
+        "subheading": "Notable Adverse Drug Reactions, Contraindications and Caution",
         "statement": "Metronidazole is contraindicated in pregnancy"
-      }
+      },
+      "interpretation": "Two other statements limit this to the first trimester (pages 132 and 160). PRMS records pregnancy without the trimester, and page 69 states the contraindication without one, so the rule applies to the whole pregnancy. This is stricter than the two first-trimester statements.",
+      "audit_statements": ["S048", "S107", "S121"]
     },
     {
       "id": "CR08",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "tetracycline",
-        "doxycycline"
-      ],
-      "diagnoses": [
-        "pregnancy"
-      ],
+      "drugs": ["tetracycline", "doxycycline"],
+      "diagnoses": ["pregnancy"],
       "action": "BLOCK",
       "reason": "Tetracyclines deposit in growing bone and teeth of the foetus.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 376,
+        "pdf_page": 401,
+        "chapter": "Chapter 15: Skin, Hair and Nail Diseases",
+        "section": "Acne Vulgaris (Pimples)",
+        "subheading": "Notable Adverse Drug Reactions, Contraindications and Caution",
         "statement": "Tetracyclines, and doxycycline are contraindicated in pregnancy and in children less than 12 years"
-      }
+      },
+      "interpretation": "Only the pregnancy part is encoded. PRMS does not use the patient's age in the engine, and it does not record breastfeeding (also named on page 164).",
+      "audit_statements": ["S280", "S123"]
     },
     {
       "id": "CR09",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "ciprofloxacin"
-      ],
-      "diagnoses": [
-        "pregnancy"
-      ],
+      "drugs": ["ciprofloxacin"],
+      "diagnoses": ["pregnancy"],
       "action": "BLOCK",
       "reason": "Ciprofloxacin is contraindicated in pregnancy.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 336,
+        "pdf_page": 361,
+        "chapter": "Chapter 15: Skin, Hair and Nail Diseases",
+        "section": "Cellulitis",
+        "subheading": "Notable Adverse Drug Reactions, Contraindications and Caution",
         "statement": "Ciprofloxacin is contraindicated in growing adolescents and children below 12 years; also contraindicated in pregnancy"
-      }
+      },
+      "interpretation": "Only the pregnancy part is encoded. The age limits (under 12 years here, under 18 years on page 133) and breastfeeding (page 168) are not.",
+      "audit_statements": ["S229", "S109", "S127"]
     },
     {
       "id": "CR10",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "methotrexate"
-      ],
-      "diagnoses": [
-        "pregnancy"
-      ],
+      "drugs": ["methotrexate"],
+      "diagnoses": ["pregnancy"],
       "action": "BLOCK",
       "reason": "Methotrexate is contraindicated in pregnancy and breastfeeding.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 363,
-        "statement": "Methotrexate: ... Contraindicated in pregnancy and breast feeding"
-      }
+        "pdf_page": 388,
+        "chapter": "Chapter 15: Skin, Hair and Nail Diseases",
+        "section": "Psoriasis",
+        "subheading": "Notable Adverse Drug Reactions, Contraindications caution and Contraindications",
+        "statement": "Methotrexate: … Contraindicated in pregnancy and breast feeding."
+      },
+      "interpretation": "Only the pregnancy part is encoded; PRMS does not record breastfeeding.",
+      "audit_statements": ["S266"]
     },
     {
       "id": "CR11",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "metformin",
-        "glibenclamide"
-      ],
-      "diagnoses": [
-        "chronic_kidney_disease",
-        "chronic_liver_disease"
-      ],
+      "drugs": ["metformin", "glibenclamide"],
+      "diagnoses": ["chronic_kidney_disease", "chronic_liver_disease"],
       "action": "BLOCK",
       "reason": "Metformin and long-acting sulphonylureas must be avoided in poor kidney or liver function.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 104,
+        "pdf_page": 130,
+        "chapter": "Chapter 5: Endocrine Disorders",
+        "section": "Diabetes Mellitus",
+        "subheading": "Drug Treatment",
         "statement": "Avoid metformin and long-acting sulphonylureas such as glibenclamide in individuals with poor kidney and liver function"
-      }
+      },
+      "interpretation": "'Poor kidney and liver function' is read as the diagnoses chronic kidney disease and chronic liver disease, because PRMS does not record kidney or liver function tests. A later sentence on the same page says sulphonylureas should only be 'used with care' in kidney disease, so blocking glibenclamide in chronic kidney disease follows the first sentence and is stricter than the second.",
+      "audit_statements": ["S081", "S083"]
     },
     {
       "id": "CR12",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "tetracycline"
-      ],
-      "diagnoses": [
-        "chronic_kidney_disease"
-      ],
+      "drugs": ["tetracycline"],
+      "diagnoses": ["chronic_kidney_disease"],
       "action": "BLOCK",
       "reason": "Tetracyclines (except doxycycline) may worsen renal failure.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 164,
+        "pdf_page": 190,
+        "chapter": "Chapter 8: Genito-Urinary System Disorders (Nephrology, Urology and Venereology)",
+        "section": "Chlamydial Infection (other than Lymphogranuloma venereum)",
+        "subheading": "Notable Adverse Drug Reactions, Contraindications and Caution",
         "statement": "With the exception of doxycycline, tetracyclines may exacerbate renal failure and should not be given to patients with kidney disease"
-      }
+      },
+      "interpretation": "'Kidney disease' is read as chronic kidney disease, the only kidney diagnosis in the catalogue. Doxycycline is left out, as the statement says.",
+      "audit_statements": ["S124"]
     },
     {
       "id": "CR13",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "trihexyphenidyl"
-      ],
-      "diagnoses": [
-        "glaucoma",
-        "benign_prostatic_hyperplasia"
-      ],
+      "drugs": ["trihexyphenidyl"],
+      "drug_classes": ["anticholinergic"],
+      "diagnoses": ["glaucoma", "benign_prostatic_hyperplasia"],
       "action": "BLOCK",
       "reason": "Anticholinergic drugs are contraindicated in glaucoma and prostatic enlargement.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 42,
-        "statement": "Anticholinergic drugs ... Their use is contraindicated in the presence of glaucoma and prostatic enlargement"
-      }
+        "pdf_page": 68,
+        "chapter": "Chapter 2: Central Nervous System Disorders",
+        "section": "Parkinsonism",
+        "subheading": "Notable Adverse Drug Reactions, Contraindications and Caution",
+        "statement": "Anticholinergic drugs: … Their use is contraindicated in the presence of glaucoma and prostatic enlargement"
+      },
+      "interpretation": "Class statement: 'anticholinergic drugs' is expanded to class anticholinergic (trihexyphenidyl). 'Prostatic enlargement' is read as benign prostatic hyperplasia.",
+      "audit_statements": ["S029"]
     },
     {
       "id": "CR14",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "acetazolamide"
-      ],
-      "diagnoses": [
-        "sickle_cell_disease"
-      ],
+      "drugs": ["acetazolamide"],
+      "diagnoses": ["sickle_cell_disease"],
       "action": "BLOCK",
       "reason": "Acetazolamide is contraindicated in sickle cell disease.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 123,
-        "statement": "Acetazolamide is contraindicated in patients with pre-existing systemic acidosis, patients with sickle cell disease and allergy to sulphonamides"
-      }
+        "pdf_page": 149,
+        "chapter": "Chapter 6: Eye Disorders",
+        "section": "Glaucoma",
+        "subheading": "Contraindications",
+        "statement": "Acetazolamide is contraindicated in patients with pre-existing systemic acidosis, patients with sicke [sic] cell disease and allergy to sulphonamides."
+      },
+      "interpretation": "The source misspells 'sickle'; the quotation keeps the original and marks it [sic]. Systemic acidosis (a laboratory finding) and sulphonamide allergy are not encoded.",
+      "audit_statements": ["S097"]
     },
     {
       "id": "CR15",
       "type": "DRUG_DIAGNOSIS_CONFLICT",
-      "drugs": [
-        "efavirenz"
-      ],
-      "diagnoses": [
-        "psychotic_disorder"
-      ],
+      "drugs": ["efavirenz"],
+      "diagnoses": ["psychotic_disorder"],
       "action": "BLOCK",
       "reason": "Efavirenz causes neuropsychiatric effects and is contraindicated where psychiatric illness already exists.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 237,
-        "statement": "EFV is contraindicated in patients who already have psychiatric manifestations"
-      }
+        "pdf_page": 263,
+        "chapter": "Chapter 10: Infectious Diseases/Infestations",
+        "section": "Human Immunodeficiency Virus (HIV) Infection",
+        "subheading": "Drug Treatment",
+        "statement": "For these reasons, EFV is contraindicated in patients who already have psychiatric manifestations."
+      },
+      "interpretation": "'Psychiatric manifestations' is broader than the catalogue: psychotic disorder is the only psychiatric diagnosis in it, so other psychiatric conditions are not caught.",
+      "audit_statements": ["S167"]
     },
     {
       "id": "CR16",
       "type": "DRUG_DRUG_CONFLICT",
-      "drugs": [
-        "lisinopril",
-        "enalapril"
-      ],
-      "conflicts_with": [
-        "losartan",
-        "valsartan"
-      ],
+      "drugs": ["lisinopril", "enalapril"],
+      "drug_classes": ["ace_inhibitor"],
+      "conflicts_with": ["losartan", "valsartan"],
+      "conflicts_with_classes": ["arb"],
       "action": "BLOCK",
       "reason": "Combining an ACE inhibitor with an ARB raises the risk of hyperkalaemia, hypotension and renal impairment.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 3,
+        "pdf_page": 29,
+        "chapter": "Chapter 1: Cardiovascular System Disorders",
+        "section": "Acute Coronary Syndrome",
+        "subheading": "Drug Treatment",
         "statement": "There is increased risk of hyperkalaemia, hypotension, and impaired renal function when angiotensin-II receptor antagonists are taken with ACE Inhibitors"
-      }
+      },
+      "interpretation": "Interpretive. The guideline states an increased risk, not a prohibition, so this statement is not among the audit's prohibition sentences. The prototype has no warning level, so it blocks the combination: this is stricter than the source. Class pair ace_inhibitor and arb.",
+      "audit_statements": []
     },
     {
       "id": "CR17",
       "type": "DRUG_DRUG_CONFLICT",
-      "drugs": [
-        "potassium_chloride"
-      ],
-      "conflicts_with": [
-        "spironolactone"
-      ],
+      "drugs": ["potassium_chloride"],
+      "drug_classes": ["potassium_supplement"],
+      "conflicts_with": ["spironolactone"],
+      "conflicts_with_classes": ["potassium_sparing_diuretic"],
       "action": "BLOCK",
       "reason": "Potassium supplements with potassium-sparing diuretics cause hyperkalaemia.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 15,
+        "pdf_page": 41,
+        "chapter": "Chapter 1: Cardiovascular System Disorders",
+        "section": "Heart Failure",
+        "subheading": "Notable Adverse Drug Reactions, Contraindications and Caution",
         "statement": "Unless there is a compelling indication, do not combine potassium supplements with potassium-sparing drugs"
-      }
+      },
+      "interpretation": "Class statement: potassium supplements with potassium-sparing drugs. 'Unless there is a compelling indication' calls for a clinical judgement the prototype cannot record, so the rule blocks in every case.",
+      "audit_statements": ["S007"]
     },
     {
       "id": "CR18",
       "type": "DRUG_DRUG_CONFLICT",
-      "drugs": [
-        "dolutegravir"
-      ],
-      "conflicts_with": [
-        "carbamazepine",
-        "phenytoin",
-        "phenobarbital",
-        "rifampicin",
-        "nevirapine"
-      ],
+      "drugs": ["dolutegravir"],
+      "conflicts_with": ["carbamazepine", "phenytoin", "phenobarbital", "rifampicin", "nevirapine"],
       "action": "BLOCK",
       "reason": "These medicines lower dolutegravir levels and risk HIV treatment failure.",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 236,
+        "pdf_page": 262,
+        "chapter": "Chapter 10: Infectious Diseases/Infestations",
+        "section": "Human Immunodeficiency Virus (HIV) Infection",
+        "subheading": "Drug Treatment",
         "statement": "Avoid co-administration of DTG with carbamazepine, nevirapine, phenytoin, phenobarbitone, rifampicin, dofetilide"
-      }
+      },
+      "interpretation": "'Phenobarbitone' is read as phenobarbital. Dofetilide is not in the drug catalogue and is not encoded.",
+      "audit_statements": ["S166"]
     },
     {
       "id": "CR19",
       "type": "DRUG_DRUG_CONFLICT",
-      "drugs": [
-        "heparin"
-      ],
-      "conflicts_with": [
-        "streptokinase"
-      ],
+      "drugs": ["heparin"],
+      "conflicts_with": ["streptokinase"],
       "action": "BLOCK",
       "reason": "Heparin should not be given together with streptokinase (bleeding risk).",
       "source": {
         "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
         "printed_page": 3,
+        "pdf_page": 29,
+        "chapter": "Chapter 1: Cardiovascular System Disorders",
+        "section": "Acute Coronary Syndrome",
+        "subheading": "Drug Treatment",
         "statement": "Heparin should not be given with streptokinase"
-      }
+      },
+      "interpretation": "Encoded as written.",
+      "audit_statements": ["S001"]
+    },
+    {
+      "id": "CR20",
+      "type": "DRUG_DIAGNOSIS_CONFLICT",
+      "drugs": ["carbamazepine"],
+      "diagnoses": ["pregnancy"],
+      "action": "BLOCK",
+      "reason": "The guideline does not recommend carbamazepine in pregnancy.",
+      "source": {
+        "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
+        "printed_page": 44,
+        "pdf_page": 70,
+        "chapter": "Chapter 2: Central Nervous System Disorders",
+        "section": "Seizures/Epilepsies",
+        "subheading": "Drug Treatment",
+        "statement": "Partial seizures • Carbamazepine … Not recommended in pregnancy"
+      },
+      "interpretation": "Added in version 1.1: the guideline audit found this statement had not been encoded. 'Not recommended' is weaker wording than 'contraindicated'; the prototype has no warning level, so it blocks.",
+      "audit_statements": ["S031"]
+    },
+    {
+      "id": "CR21",
+      "type": "DRUG_DIAGNOSIS_CONFLICT",
+      "drugs": ["metformin", "glibenclamide"],
+      "drug_classes": ["biguanide", "sulphonylurea"],
+      "diagnoses": ["pregnancy"],
+      "action": "BLOCK",
+      "reason": "The guideline says oral anti-diabetic medicines should not be used during pregnancy.",
+      "source": {
+        "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
+        "printed_page": 104,
+        "pdf_page": 130,
+        "chapter": "Chapter 5: Endocrine Disorders",
+        "section": "Diabetes Mellitus",
+        "subheading": "Drug Treatment",
+        "statement": "Oral anti-diabetic medications should be avoided in Type 1 diabetes patients and should not be used during pregnancy and breast-feeding."
+      },
+      "interpretation": "Added in version 1.1: the guideline audit found this statement had not been encoded. Class statement: 'oral anti-diabetic medications' is expanded to classes biguanide and sulphonylurea (insulin is not oral). Type 1 diabetes is not in the diagnosis catalogue and breastfeeding is not recorded, so only the pregnancy part is encoded. The rule follows this edition's wording; whether that wording matches current practice is a question for clinical review.",
+      "audit_statements": ["S082"]
+    },
+    {
+      "id": "CR22",
+      "type": "DRUG_DIAGNOSIS_CONFLICT",
+      "drugs": ["efavirenz"],
+      "diagnoses": ["pregnancy"],
+      "action": "BLOCK",
+      "reason": "Efavirenz caused foetal abnormalities in animal studies; the guideline says it should not be used in pregnancy.",
+      "source": {
+        "document": "Nigeria Standard Treatment Guidelines, 3rd ed. (Federal Ministry of Health, 2022)",
+        "printed_page": 237,
+        "pdf_page": 263,
+        "chapter": "Chapter 10: Infectious Diseases/Infestations",
+        "section": "Human Immunodeficiency Virus (HIV) Infection",
+        "subheading": "Drug Treatment",
+        "statement": "Foetal abnormalities observed in animal models; efavirenz should not be used in pregnant women or women who might become pregnant while on therapy"
+      },
+      "interpretation": "Added in version 1.1: the guideline audit found this half of the sentence had not been encoded (the other half is CR15). 'Women who might become pregnant' cannot be recorded, so only a recorded pregnancy triggers the rule. As with CR21, the rule follows this edition's wording.",
+      "audit_statements": ["S167b"]
     }
   ]
 }

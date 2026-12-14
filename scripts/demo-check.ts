@@ -32,25 +32,30 @@ async function main() {
   const wallet = (e: string) => who[e].publicKey as `0x${string}`;
   const access = (patient: string, doctor: string) => hasAccessOnChain(wallet(patient), wallet(doctor));
 
-  // ---- gas: every MetaMask signature costs a little test ETH
-  console.log("Test ETH for the wallets that sign in MetaMask");
-  // MetaMask asks for gas limit x maximum fee up front; 2 x the current price and 150,000 gas is a safe allowance.
+  // ---- the built-in wallet: each person who signs needs a sealed key in the database, and a little test ETH
+  console.log("Wallets of the people who sign during the demonstration");
+  // The wallet asks for gas limit x maximum fee up front; 2 x the current price and 150,000 gas is a safe allowance.
   const perTx = (await publicClient.getGasPrice()) * 2n * 150_000n;
   const signers: [string, string][] = [
     ["registrar", "approves Lakeside"], ["emeka", "approves then revokes"], ["dr_okafor", "emergency override"],
     ["admin_a", "verifies Dr Umeh"], ["musa", "(only reads)"], ["adaeze", "(only reads)"],
   ];
   for (const [e, use] of signers) {
+    if (!use.startsWith("(")) {
+      check(Boolean(who[e].walletKeystore), `${e.padEnd(10)} has a built-in wallet (opens with the demonstration wallet passphrase)`,
+        `${e} has no built-in wallet in this database (it was seeded before the built-in wallet existed)`,
+        "run  pnpm wallets:seal  with DATABASE_URL pointing at this database, on the computer that has wallets.local.json.");
+    }
     const bal = await publicClient.getBalance({ address: wallet(e) });
     const n = perTx > 0n ? bal / perTx : 9999n;
     const text = `${e.padEnd(10)} ${formatEther(bal).slice(0, 9).padEnd(9)} ETH, about ${n > 999n ? "1000+" : n} transactions  ${use}`;
     if (use.startsWith("(") || n >= 5n) ok(text);
-    else bad(text, `send it 0.002 Sepolia ETH from the registrar account in MetaMask.`);
+    else note(`${text}: PRMS tops this wallet up from the relayer when it signs, so the relayer needs the ETH instead.`);
   }
   const relayer = await publicClient.getBalance({ address: (await read<string>("relayer", [])) as `0x${string}` });
   const rn = perTx > 0n ? relayer / perTx : 9999n;
-  check(rn >= 30n, `relayer    ${formatEther(relayer).slice(0, 9)} ETH (the server pays for saving entries, lab orders and results)`,
-    `relayer has only ${formatEther(relayer)} ETH`, "send it 0.01 Sepolia ETH from the registrar account (run  pnpm wallets  for its address).");
+  check(rn >= 30n, `relayer    ${formatEther(relayer).slice(0, 9)} ETH (the server pays for saving entries, lab orders, results and wallet top-ups)`,
+    `relayer has only ${formatEther(relayer)} ETH`, "send it 0.02 Sepolia ETH from a faucet or from the registrar account (run  pnpm wallets  for its address).");
 
   // ---- 1. Cross-facility block
   console.log("\n1. Cross-facility block: dr_bello adds an entry for Adaeze");
@@ -89,7 +94,7 @@ async function main() {
   const [haem] = await db.select().from(t.departments).where(eq(t.departments.id, "dep_a_haematology"));
   check(haem?.status === "ACTIVE" && haem.acceptsOutsideRequisitions === true, "Oke-Ado Haematology accepts requisitions from other hospitals",
     "Oke-Ado Haematology does not accept outside requisitions", "as admin_a, Hospital, turn sharing on for Haematology.");
-  // Technicians never sign in MetaMask, but the server uploads a result only for staff verified on the contract.
+  // Technicians never sign, but the server uploads a result only for staff verified on the contract.
   for (const [e, unit] of [["lab_haem", "Haematology"], ["lab_rad", "Radiology"]] as const) {
     check(await isVerifiedOnChain(wallet(e), "hosp_a"), `${e} (Oke-Ado ${unit}) is verified on the contract, so uploads are accepted`,
       `${e} is not verified on the contract`, `verify ${e} as admin_a (Staff).`);
@@ -126,6 +131,11 @@ async function main() {
   for (const a of apps.sort((x, y) => x.id.localeCompare(y.id))) {
     check(a.status === "AWAITING_REVIEW", `${a.name} is waiting for the registrar`, `${a.name} is already ${a.status}`,
       "a decided application cannot be reopened. Submit a new one at /register-hospital before the presentation.");
+  }
+  const lakeside = apps.find((a) => a.id === "app_0009");
+  if (lakeside?.status === "AWAITING_REVIEW") {
+    check(Boolean(lakeside.adminKeystore), "Lakeside's administrator will have a built-in wallet once approved", "Lakeside's application carries no sealed wallet",
+      "run  pnpm wallets:seal  with DATABASE_URL pointing at this database.");
   }
   const registrar = await read<string>("registrar", []);
   check(registrar.toLowerCase() === wallet("registrar").toLowerCase(), "the registrar account is the contract's registrar", "the registrar account is not the contract's registrar", "check WALLET_MNEMONIC.");

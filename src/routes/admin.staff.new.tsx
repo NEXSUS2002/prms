@@ -21,7 +21,7 @@ function AddStaff() {
   const { chain } = useSession();
   const act = useAction();
   const tx = useTx();
-  const [f, setF] = useState({ name: "", email: "", password: "", role: "doctor", departmentId: "", licenseNo: "", wallet: "", position: "" });
+  const [f, setF] = useState({ name: "", email: "", password: "", role: "doctor", departmentId: "", licenseNo: "", position: "" });
   const [created, setCreated] = useState<Data<typeof addStaff> | null>(null);
   const [checked, setChecked] = useState(false);
   const [verifiedTx, setVerifiedTx] = useState<string | null>(null);
@@ -34,9 +34,10 @@ function AddStaff() {
     if (res) setCreated(res);
   };
   const verify = async () => {
-    if (!created) return;
+    if (!created?.wallet) return;
+    const wallet = created.wallet;
     const res = await tx.run(
-      () => sendContractTx(chain, me.user.wallet, "verifyPractitioner", [created.wallet, created.licenseNo]),
+      () => sendContractTx(chain, me.user.wallet, "verifyPractitioner", [wallet, created.licenseNo]),
       (txHash) => call(confirmStaffVerification({ data: { affiliationId: created.affiliationId, txHash } })),
     );
     if (res) setVerifiedTx(res.txHash);
@@ -51,7 +52,7 @@ function AddStaff() {
         <h1 className="h1" style={{ marginTop: 8 }}>
           Add and verify a practitioner
         </h1>
-        <p className="lede">Create the account, confirm the licence with the regulator, then sign the verification with the hospital's admin wallet. Until you sign, the practitioner cannot work with patient records.</p>
+        <p className="lede">Create the account and give the practitioner the temporary password. At the first sign-in they choose their own password and set up their PRMS wallet. You then confirm the licence with the regulator and sign the verification with the hospital's admin wallet. Until you sign, the practitioner cannot work with patient records.</p>
       </div>
       <TxModal stage={tx.stage} title="Verifying the practitioner" />
       <div className="cols">
@@ -113,11 +114,6 @@ function AddStaff() {
               </div>
             </div>
             <div className="field">
-              <label htmlFor="w">Practitioner's wallet address</label>
-              <input className="input mono" id="w" required placeholder="0x…" value={f.wallet} onChange={set("wallet")} />
-              <span className="hint">The practitioner signs with this wallet. It cannot be changed afterwards.</span>
-            </div>
-            <div className="field">
               <label htmlFor="pw">Temporary password</label>
               <PasswordInput id="pw" minLength={8} value={f.password} onChange={set("password")} autoComplete="new-password" />
               <span className="hint">Give it to the practitioner in person. PRMS asks for a new password of their own at the first sign-in. Leave empty if the practitioner already has a PRMS account at another hospital.</span>
@@ -156,14 +152,22 @@ function AddStaff() {
                 <p className="small" style={{ margin: 0 }}>
                   Check the licence number with the {REGULATOR[f.role]} before you sign. Your signature is the hospital's statement that this person is licensed.
                 </p>
-                <label className="check">
-                  <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} disabled={!created} />
-                  <span>I have confirmed this licence with the regulator.</span>
-                </label>
-                <button className="btn btn-primary" disabled={!created || !checked || tx.busy} onClick={verify}>
-                  Sign verification
-                </button>
-                {!created ? <span className="hint">Create the account first.</span> : <span className="hint">You can also verify later from the staff list.</span>}
+                {created && !created.wallet ? (
+                  <Banner tone="warn" icon="clock">
+                    <b>Account created.</b> Give {f.name} the temporary password. Once they have signed in and set up their wallet, verify them from the staff list.
+                  </Banner>
+                ) : (
+                  <>
+                    <label className="check">
+                      <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} disabled={!created} />
+                      <span>I have confirmed this licence with the regulator.</span>
+                    </label>
+                    <button className="btn btn-primary" disabled={!created || !checked || tx.busy} onClick={verify}>
+                      Sign verification
+                    </button>
+                    {!created ? <span className="hint">Create the account first.</span> : <span className="hint">You can also verify later from the staff list.</span>}
+                  </>
+                )}
               </>
             )}
           </section>

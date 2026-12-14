@@ -8,7 +8,7 @@ import {
   type Hex,
   type TransactionReceipt,
 } from "viem";
-import { mnemonicToAccount } from "viem/accounts";
+import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { hardhat, sepolia } from "viem/chains";
 import { prmsAbi } from "~/chain/abi";
 import { getEnv } from "./env.server";
@@ -53,7 +53,7 @@ function clients() {
   // How often to ask "is my transaction in a block yet?". Sepolia makes a block every 12 seconds; asking every
   // second (rather than every 3) shows a confirmation up to 2 seconds sooner, for a handful of extra cheap requests.
   const publicClient = createPublicClient({ chain, transport, pollingInterval: env.chain === "local" ? 250 : 1000 });
-  const relayer = createWalletClient({ chain, transport, account: accountAt(RELAYER_INDEX) });
+  const relayer = createWalletClient({ chain, transport, account: env.relayerKey ? privateKeyToAccount(env.relayerKey) : accountAt(RELAYER_INDEX) });
   return { env, chain, publicClient, relayer };
 }
 
@@ -102,16 +102,11 @@ export const isVerifiedOnChain = (practitioner: string, hospitalId: string) =>
 export const isTokenValidOnChain = (tokenHashHex: string) => read<boolean>("isTokenValid", [hexHash(tokenHashHex)]);
 
 // ---------------------------------------------------------------- relayer writes (one at a time, so nonces never collide)
-export async function relay(functionName: string, args: unknown[]): Promise<Hex> {
+function oneAtATime(send: () => Promise<Hex>): Promise<Hex> {
   const run = async () => {
-    const { publicClient, relayer } = chain();
+    const { publicClient } = chain();
     try {
-      const hash = await relayer.writeContract({
-        address: contractAddress(),
-        abi: prmsAbi,
-        functionName: functionName as never,
-        args: args as never,
-      });
+      const hash = await send();
       const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 120_000 });
       if (receipt.status !== "success") throw new AppError(502, "The ledger rejected the transaction.");
       return hash;
@@ -126,7 +121,23 @@ export async function relay(functionName: string, args: unknown[]): Promise<Hex>
   return next;
 }
 
-// ---------------------------------------------------------------- checking a transaction that a user signed in MetaMask
+export function relay(functionName: string, args: unknown[]): Promise<Hex> {
+  return oneAtATime(() =>
+    chain().relayer.writeContract({ address: contractAddress(), abi: prmsAbi, functionName: functionName as never, args: args as never }),
+  );
+}
+
+/** Sends test ETH from the relayer, for a user wallet's transaction fees. */
+export function relayTransfer(to: Hex, value: bigint): Promise<Hex> {
+  return oneAtATime(() => {
+    const { relayer } = chain();
+    return relayer.sendTransaction({ account: relayer.account!, chain: relayer.chain, to, value });
+  });
+}
+
+export const relayerAddress = () => chain().relayer.account!.address;
+
+// ---------------------------------------------------------------- checking a transaction that a user signed with the built-in wallet
 type EventName =
   | "HospitalRegistered"
   | "HospitalStatusChanged"

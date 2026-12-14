@@ -1,9 +1,25 @@
 import { createRouter } from "@tanstack/react-router";
+import { createIsomorphicFn, getGlobalStartContext } from "@tanstack/react-start";
 import { routeTree } from "./routeTree.gen";
+
+/**
+ * The page's Content-Security-Policy nonce (src/lib/csp.ts). On the server it comes from the request middleware in
+ * src/start.ts; in the browser, from the csp-nonce meta tag the server wrote, so both render the same tags.
+ */
+const cspNonce = createIsomorphicFn()
+  .server((): string | undefined => {
+    try {
+      return (getGlobalStartContext() as { nonce?: string } | undefined)?.nonce;
+    } catch {
+      return undefined;
+    }
+  })
+  .client((): string | undefined => document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"]')?.content || undefined);
 
 export function getRouter() {
   return createRouter({
     routeTree,
+    ssr: { nonce: cspNonce() },
     defaultPreload: false,
     scrollRestoration: true,
     defaultErrorComponent: ({ error }) => (

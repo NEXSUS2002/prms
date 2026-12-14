@@ -25,6 +25,8 @@ export type Actor = {
   name: string;
   email: string;
   wallet: string | null;
+  /** the wallet's sealed key is stored, so the user can sign in PRMS (built-in wallet) */
+  walletReady: boolean;
   licenseNo: string | null;
   patientId: string | null;
   /** the password was chosen by an administrator and has not yet been replaced */
@@ -53,6 +55,7 @@ export async function loadActor(userId: string, preferredHospitalId?: string | n
     name: u.name,
     email: u.email,
     wallet: u.publicKey,
+    walletReady: Boolean(u.walletKeystore),
     licenseNo: u.medicalLicenseNo,
     patientId: u.role === "patient" ? (p?.id ?? null) : null,
     mustChangePassword: u.mustChangePassword,
