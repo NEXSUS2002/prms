@@ -145,8 +145,13 @@ runs in a row on a freshly bootstrapped copy. `Blessing2026!` was rated Fair and
 A wrong passphrase was refused with the signing request left open, and after a reload the passphrase was asked for
 again (W6). The consent transaction was sent from the patient's own address, and the only funds that address had
 received were one top-up of 0.0006 test ETH from the relayer (W7, W8). No page reported a Content-Security-Policy
-violation while the wallet sent its transactions to the node (W10). Not yet checked: the wallet on a phone, and on
-the deployed site.
+violation while the wallet sent its transactions to the node (W10). Not yet checked: the wallet on a phone.
+
+**Check on the deployed site (14 December 2026, Sepolia).** `pnpm demo:check` reported every demonstration step ready,
+including a sealed wallet for each account that signs during the demonstration. Signed in as the seeded patient Emeka,
+a doctor's request for access was approved in the built-in wallet, and the Sepolia block explorer showed Emeka's own
+address, not the relayer's, as the sender of the consent transaction (W7). This was one check made by hand. Not yet
+checked: the wallet on a phone.
 
 ### When a wallet is lost
 
