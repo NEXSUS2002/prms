@@ -6,7 +6,7 @@ import { db } from "~/db/index.server";
 import { departments, hospitals, labImages, labRequests, labResults, patients, users } from "~/db/schema";
 import { testsFor, tokenHoursFor, tokenValidityLabel } from "~/lib/labCatalogue";
 import { type ImageUpload, LAB_IMAGES, fileSize } from "~/lib/labImages";
-import { type Actor, activeHere, assertVerified, requireRole } from "./actor.server";
+import { type Actor, activeHere, assertVerified, isVerifiedHere, requireRole } from "./actor.server";
 import { hexHash, idHash, isTokenValidOnChain, relay } from "./chain.server";
 import { doctorCanRead } from "./consent.server";
 import { AppError, badRequest, decryptBytesFor, decryptFor, encryptFor, forbidden, newId, nextCode, notFound, sha256 } from "./util.server";
@@ -87,20 +87,29 @@ export async function createRequisition(actor: Actor, patientId: string, input: 
   return { parentRequisitionId: parentId, hospital: target.name, requests: created };
 }
 
-/** The ordering physician keeps access to his or her own results even after access to the full record ends. */
+/**
+ * The ordering physician keeps access to his or her own results after the patient's consent ends, but only while
+ * still verified: suspending the doctor, or the hospital, hides them too, as it closes the full record.
+ */
 export async function doctorOrders(actor: Actor) {
   requireRole(actor, "doctor");
-  const rows = await db
-    .select({ q: labRequests, res: labResults, patient: users.name, code: patients.code, hospital: hospitals.name, department: departments.name })
-    .from(labRequests)
-    .innerJoin(patients, eq(patients.id, labRequests.patientId))
-    .innerJoin(users, eq(users.id, patients.userId))
-    .innerJoin(hospitals, eq(hospitals.id, labRequests.targetHospitalId))
-    .innerJoin(departments, eq(departments.id, labRequests.departmentId))
-    .leftJoin(labResults, eq(labResults.requestId, labRequests.id))
-    .where(eq(labRequests.orderingPhysicianId, actor.userId))
-    .orderBy(desc(labRequests.orderedAt));
-  const images = imagesByResult(await imageIndex(eq(labRequests.orderingPhysicianId, actor.userId)));
+  // The ledger check and the two reads are independent, so they are sent together; nothing is decrypted unless verified.
+  const [verified, rows, imgs] = await Promise.all([
+    isVerifiedHere(actor),
+    db
+      .select({ q: labRequests, res: labResults, patient: users.name, code: patients.code, hospital: hospitals.name, department: departments.name })
+      .from(labRequests)
+      .innerJoin(patients, eq(patients.id, labRequests.patientId))
+      .innerJoin(users, eq(users.id, patients.userId))
+      .innerJoin(hospitals, eq(hospitals.id, labRequests.targetHospitalId))
+      .innerJoin(departments, eq(departments.id, labRequests.departmentId))
+      .leftJoin(labResults, eq(labResults.requestId, labRequests.id))
+      .where(eq(labRequests.orderingPhysicianId, actor.userId))
+      .orderBy(desc(labRequests.orderedAt)),
+    imageIndex(eq(labRequests.orderingPhysicianId, actor.userId)),
+  ]);
+  if (!verified) return [];
+  const images = imagesByResult(imgs);
   return rows.map(({ q, res, patient, code, hospital, department }) => ({
     id: q.id, code: q.code, patientId: q.patientId, patient, patientCode: code, investigation: q.investigation, department, hospital,
     orderedAt: iso(q.orderedAt)!, expiresAt: iso(q.expiresAt)!,
@@ -291,6 +300,9 @@ export async function labImage(actor: Actor, imageId: string) {
   if (!row) throw notFound("Image not found.");
   const mayOpen = (actor.role === "patient" && actor.patientId === row.patientId) || actor.userId === row.physicianId;
   if (!mayOpen) throw forbidden("This image is encrypted for the ordering physician and the patient only.");
+  if (actor.role !== "patient" && !(await isVerifiedHere(actor))) {
+    throw forbidden("Your account is not verified at this hospital, or it is suspended, so results cannot be opened.");
+  }
   let bytes: Buffer;
   let recorded: string | undefined;
   try {

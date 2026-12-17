@@ -2,7 +2,7 @@
 import { and, desc, eq, ilike, inArray, lte, or } from "drizzle-orm";
 import { db } from "~/db/index.server";
 import { accessGrants, clinicalRecords, disputes, hospitals, patients, users } from "~/db/schema";
-import { type Actor, assertVerified, requireRole } from "./actor.server";
+import { type Actor, assertVerified, isVerifiedHere, requireRole } from "./actor.server";
 import { eventExists, expectEvent, hasAccessOnChain, idHash } from "./chain.server";
 import { badRequest, forbidden, lower, newId, notFound } from "./util.server";
 
@@ -42,15 +42,19 @@ export async function doctorCanRead(actor: Actor, patientWallet: string | null):
 // ---------------------------------------------------------------- doctor
 export async function searchPatients(actor: Actor, query: string) {
   requireRole(actor, "doctor");
-  const q = (query ?? "").trim();
+  const q = typeof query === "string" ? query.trim() : "";
   const base = db
     .select({ id: patients.id, code: patients.code, name: users.name, sex: patients.sex, dateOfBirth: patients.dateOfBirth, wallet: users.publicKey })
     .from(patients)
     .innerJoin(users, eq(users.id, patients.userId));
-  const [rows] = await Promise.all([
+  const [verified, rows] = await Promise.all([
+    isVerifiedHere(actor),
     (q ? base.where(or(ilike(users.name, `%${q}%`), ilike(patients.code, `%${q}%`))) : base).orderBy(patients.code).limit(25),
     sweepExpired(eq(accessGrants.practitionerId, actor.userId)),
   ]);
+  // Least privilege, as for nurses and technicians: a doctor who is not yet verified, or is suspended, or whose
+  // hospital is suspended, is shown no patients at all, not even names and dates of birth.
+  if (!verified) return [];
   const mine = rows.length
     ? (await db.select().from(accessGrants).where(and(eq(accessGrants.practitionerId, actor.userId), inArray(accessGrants.patientId, rows.map((r) => r.id))))).map(current)
     : [];

@@ -117,6 +117,16 @@ export async function assertVerified(actor: Actor) {
   }
 }
 
+/**
+ * The test of assertVerified as a yes or no, for lists that show a practitioner nothing (rather than an error) when he
+ * or she is not verified, is suspended, or works at a suspended hospital. The ledger is asked as well as the database,
+ * because a suspension placed by one hospital applies at every hospital on the contract.
+ */
+export async function isVerifiedHere(actor: Actor): Promise<boolean> {
+  if (!activeHere(actor) || !actor.wallet || !actor.hospitalId) return false;
+  return isVerifiedOnChain(actor.wallet, actor.hospitalId);
+}
+
 export async function affiliationOf(userId: string, hospitalId: string) {
   const [a] = await db
     .select()

@@ -631,6 +631,7 @@ describe("FR9 admitting a hospital (registrar)", () => {
 describe("FR10 hospital administration (Hospital A)", () => {
   it("TC-FR10-01..03 a practitioner gains the override only after her own administrator verifies her", async () => {
     await expect(sign(UMEH, "emergencyAccess", [walletOf("usr_pat_02"), idHash("hosp_a")])).rejects.toThrow(/Unauthorised/);
+    expect(await consent.searchPatients(await actor(UMEH), "Bakare")).toEqual([]); // not even names until verified
     const kemi = await actor(ADMIN_A);
     const staff = (await registry.listStaff(kemi)).staff;
     const umeh = staff.find((s) => s.userId === UMEH)!;
@@ -639,6 +640,7 @@ describe("FR10 hospital administration (Hospital A)", () => {
     const tx = await sign(ADMIN_A, "verifyPractitioner", [target.wallet, target.licenseNo]);
     await registry.confirmStaffVerification(kemi, umeh.affiliationId, tx);
     expect(await read<boolean>("isVerifiedAt", [walletOf(UMEH), idHash("hosp_a")])).toBe(true);
+    expect((await consent.searchPatients(await actor(UMEH), "Bakare")).map((p) => p.id)).toEqual(["pat_02"]);
     const tx2 = await sign(UMEH, "emergencyAccess", [walletOf("usr_pat_02"), idHash("hosp_a")]);
     await consent.confirmEmergencyAccess(await actor(UMEH), "pat_02", tx2);
     expect((await records.getTimeline(await actor(UMEH), "pat_02")).records.length).toBeGreaterThan(0);
@@ -757,11 +759,13 @@ describe("expiry (run last: these move the chain's clock)", () => {
     // A consent given before the suspension must stop working with it.
     await sign("usr_pat_01", "grantAccess", [walletOf("usr_dr_c")]);
     expect((await records.getTimeline(await actor("usr_dr_c"), "pat_01")).patient.id).toBe("pat_01");
+    expect((await consent.searchPatients(await actor("usr_dr_c"), "Okonkwo")).map((p) => p.id)).toEqual(["pat_01"]);
     const tx = await sign(REGISTRAR, "setHospitalActive", [idHash("hosp_c"), false]);
     await registry.confirmHospitalStatus(await actor(REGISTRAR), "hosp_c", tx);
     expect(await read<boolean>("isVerifiedAt", [walletOf("usr_dr_c"), idHash("hosp_c")])).toBe(false);
     await refuses(records.getTimeline(await actor("usr_dr_c"), "pat_01"), 403);
     await refuses(consent.requestAccess(await actor("usr_dr_c"), "pat_01"), 403);
+    expect(await consent.searchPatients(await actor("usr_dr_c"), "Okonkwo")).toEqual([]);
     expect((await lab.labQueue(await actor("usr_lab_c"))).requests).toEqual([]);
   });
 });

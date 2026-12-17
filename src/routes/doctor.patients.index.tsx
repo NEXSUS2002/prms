@@ -73,7 +73,13 @@ function Directory() {
       <TxModal stage={tx.stage} title="Logging the emergency override" />
 
       <section className="card">
-        {!rows.length ? <Empty>No patient matches that search.</Empty> : null}
+        {!rows.length ? (
+          <Empty>
+            {me.working?.status === "ACTIVE" && me.working.hospitalStatus === "ACTIVE"
+              ? "No patient matches that search."
+              : "Patients are listed once your hospital's administrator has verified you on the ledger."}
+          </Empty>
+        ) : null}
         <div className="stack">
           {rows.map((p, i) => (
             <div key={p.id}>
